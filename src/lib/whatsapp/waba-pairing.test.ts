@@ -3,6 +3,7 @@ import {
   appSubscriptionState,
   describeWabaPhoneMismatch,
   isNumericMetaId,
+  isWabaAccessFallbackError,
   phoneNumberBelongsToWaba,
 } from "./waba-pairing";
 
@@ -37,6 +38,22 @@ describe("phoneNumberBelongsToWaba", () => {
   it("rejects an unlisted id and an empty list", () => {
     expect(phoneNumberBelongsToWaba(numbers, "333")).toBe(false);
     expect(phoneNumberBelongsToWaba([], "111")).toBe(false);
+  });
+});
+
+describe("isWabaAccessFallbackError", () => {
+  it("accepts only Meta code 100 with subcode 33", () => {
+    expect(isWabaAccessFallbackError({ code: 100, subcode: 33 })).toBe(true);
+  });
+
+  it("rejects other Meta errors and non-error values", () => {
+    expect(isWabaAccessFallbackError({ code: 100, subcode: null })).toBe(false);
+    expect(isWabaAccessFallbackError({ code: 100, subcode: 32 })).toBe(false);
+    expect(isWabaAccessFallbackError({ code: 33, subcode: 33 })).toBe(false);
+    expect(isWabaAccessFallbackError({ code: "100", subcode: "33" })).toBe(false);
+    expect(isWabaAccessFallbackError(new Error("Unsupported get request"))).toBe(false);
+    expect(isWabaAccessFallbackError(null)).toBe(false);
+    expect(isWabaAccessFallbackError(undefined)).toBe(false);
   });
 });
 

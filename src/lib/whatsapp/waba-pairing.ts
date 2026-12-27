@@ -25,6 +25,20 @@ export function phoneNumberBelongsToWaba(
 }
 
 /**
+ * Narrow fallback for a shared phone number whose WABA/messaging account
+ * was not shared with the token's business portfolio. Meta reports that
+ * object-access failure as code 100 / subcode 33. The caller must already
+ * have verified the phone number itself before using this decision; other
+ * Meta errors, and a readable WABA that does not list the phone, remain
+ * hard failures.
+ */
+export function isWabaAccessFallbackError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false
+  const candidate = err as { code?: unknown; subcode?: unknown }
+  return candidate.code === 100 && candidate.subcode === 33
+}
+
+/**
  * Error text for a phone number that is not under the given WABA. Lists
  * the numbers Meta *does* see under it so the user can tell at a glance
  * whether they pasted the wrong WABA or the wrong phone.
