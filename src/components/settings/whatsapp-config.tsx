@@ -352,14 +352,20 @@ export function WhatsAppConfig() {
       //                         and a retry path. registration_error
       //                         is human-readable from Meta.
       if (data.registered === false && data.registration_error) {
+        const message = data.waba_warning
+          ? `${t('savedButRegistrationFailed', { error: data.registration_error })} ${data.waba_warning}`
+          : t('savedButRegistrationFailed', { error: data.registration_error });
         setSaveFailure({
-          message: t('savedButRegistrationFailed', { error: data.registration_error }),
-          meta: data.meta ?? null,
+          message,
+          meta: data.meta ?? data.waba_meta ?? null,
         });
-        toast.error(
-          t('savedButRegistrationFailed', { error: data.registration_error }),
-          { duration: 12000 },
-        );
+        toast.error(message, { duration: 12000 });
+      } else if (data.waba_warning) {
+        // Phone-number access verified, but the WABA could not be loaded
+        // or subscribed with this token. Do not claim the number is live
+        // for inbound messages.
+        toast.warning(data.waba_warning, { duration: 15000 });
+        setPin('');
       } else if (data.registration_skipped) {
         // Credentials saved + verified, but /register was skipped
         // because no PIN was supplied (e.g. a Meta test number).
