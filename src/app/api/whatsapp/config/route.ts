@@ -23,6 +23,7 @@ import {
   appSubscriptionState,
   describeWabaPhoneMismatch,
   isNumericMetaId,
+  isWabaAccessFallbackError,
   phoneNumberBelongsToWaba,
 } from '@/lib/whatsapp/waba-pairing'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
@@ -323,21 +324,50 @@ export async function POST(request: Request) {
       return metaFailure(err, 'verify_number', metaCtx)
     }
 
+    // Shared-phone fallback: Meta may share a WhatsApp account/phone
+    // number with this portfolio while refusing to share its linked
+    // WABA/messaging account (for example when a partner credit line is
+    // attached). verifyPhoneNumber() above has already proved this token
+    // can read the phone number. If WABA-scoped calls then fail only with
+    // Meta 100/33 (object cannot be loaded), save the phone credentials
+    // with an explicit warning and subscribed_apps_at=null. Inbound
+    // webhook subscription is NOT confirmed in that state.
+    let wabaWarning: string | null = null
+    let wabaMeta: ReturnType<typeof metaErrorPayload> | null = null
+    const recordWabaWarning = (err: unknown, step: MetaConnectStep) => {
+      const explained = explainMetaError(err, step, metaCtx)
+      wabaMeta = metaErrorPayload(explained)
+      wabaWarning =
+        `Saved with phone-number access only: Meta could not load WhatsApp Business Account ${waba_id} ` +
+        'with this token, so WABA pairing and inbound webhook subscription are not confirmed. ' +
+        'Outbound sending can be tested, but inbound messages may not arrive until the WABA is shared or subscribed.'
+      console.warn(`[whatsapp/config] Meta ${step} unavailable; saving phone-only fallback:`, explained.metaMessage, {
+        code: explained.code,
+        subcode: explained.subcode,
+        fbtrace_id: explained.fbtraceId,
+      })
+    }
+
     // The number resolves — now make sure it lives under the WABA the
     // user typed. A foreign-but-valid WABA ID used to save fine and
     // subscribe the *wrong* account, surfacing days later as a webhook
-    // that never fires. Failing here names the mismatch instead.
+    // that never fires. Failing here names the mismatch instead. The
+    // only exception is the narrow 100/33 shared-phone fallback above:
+    // a readable WABA that does not list this phone still hard-fails.
     if (waba_id) {
-      let wabaNumbers
+      let wabaNumbers = null
       try {
         wabaNumbers = await listWabaPhoneNumbers({
           wabaId: waba_id,
           accessToken: access_token,
         })
       } catch (err) {
-        return metaFailure(err, 'waba_phone_numbers', metaCtx)
+        if (!isWabaAccessFallbackError(err)) {
+          return metaFailure(err, 'waba_phone_numbers', metaCtx)
+        }
+        recordWabaWarning(err, 'waba_phone_numbers')
       }
-      if (!phoneNumberBelongsToWaba(wabaNumbers, phone_number_id)) {
+      if (wabaNumbers && !phoneNumberBelongsToWaba(wabaNumbers, phone_number_id)) {
         return NextResponse.json(
           {
             error: describeWabaPhoneMismatch(wabaNumbers, phone_number_id, waba_id),
@@ -450,9 +480,10 @@ export async function POST(request: Request) {
     // A failure here used to be swallowed with a console.warn, which
     // left the user with a green "connected" banner and a webhook that
     // never fired. Without this subscription Meta delivers nothing, so
-    // treat it as a failed connect and say why (issue #505). Nothing
-    // has been written yet, so the user just fixes the cause and saves
-    // again.
+    // ordinary failures remain a failed connect (issue #505). The narrow
+    // exception is Meta 100/33 after phone verification succeeded: the
+    // shared-phone/unshared-WABA fallback saves with waba_warning and
+    // subscribed_apps_at=null, never claiming inbound is subscribed.
     let subscribedAppsAt: string | null = null
     if (waba_id) {
       try {
@@ -462,7 +493,10 @@ export async function POST(request: Request) {
         })
         subscribedAppsAt = new Date().toISOString()
       } catch (err) {
-        return metaFailure(err, 'subscribe_waba', metaCtx)
+        if (!isWabaAccessFallbackError(err)) {
+          return metaFailure(err, 'subscribe_waba', metaCtx)
+        }
+        recordWabaWarning(err, 'subscribe_waba')
       }
     }
 
@@ -528,6 +562,9 @@ export async function POST(request: Request) {
         registration_error: registrationError,
         error: registrationError,
         meta: registrationMeta,
+        waba_warning: wabaWarning,
+        waba_meta: wabaMeta,
+        waba_subscription_confirmed: subscribedAppsAt != null,
         phone_info: phoneInfo,
       })
     }
@@ -541,6 +578,9 @@ export async function POST(request: Request) {
       // Meta test number). The UI shows the "Not registered" banner
       // rather than claiming the number is fully live.
       registration_skipped: registrationSkipped,
+      waba_warning: wabaWarning,
+      waba_meta: wabaMeta,
+      waba_subscription_confirmed: subscribedAppsAt != null,
       phone_info: phoneInfo,
     })
   } catch (error) {
