@@ -954,13 +954,13 @@ async function processMessage(
 
   // AI auto-reply. Runs only for inbound the deterministic flow runner did
   // NOT consume (flows win over the LLM), and only when the account has
-  // enabled it. Voice notes and other media go through it too, so the
-  // customer is told a person will look rather than hearing nothing.
+  // enabled it. Everything a customer can send goes through it, including
+  // media and button taps, so no message is left without a reply.
   // Awaited inside `after()` (same reason as the webhook dispatch below);
   // `dispatchInboundToAiReply` owns its eligibility gates + try/catch and
   // never throws.
   const inboundKind = aiInboundKind(message, inboundText)
-  if (!contentConsumed && !interactiveReplyId && inboundKind) {
+  if (!contentConsumed) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -993,11 +993,13 @@ async function processMessage(
 function aiInboundKind(
   message: WhatsAppMessage,
   text: string
-): InboundKind | null {
+): InboundKind {
   switch (message.type) {
     case 'text':
     case 'location':
-      return text.trim() ? 'text' : null
+    case 'interactive':
+    case 'button':
+      return text.trim() ? 'text' : 'unreadable'
     case 'image':
       return text.trim() ? 'text' : 'photo'
     case 'video':
@@ -1006,12 +1008,8 @@ function aiInboundKind(
       return 'voice'
     case 'document':
       return 'document'
-    // A sticker is a reaction in practice. Handing off on one would mute
-    // the AI for a thumbs-up.
     case 'sticker':
-    case 'interactive':
-    case 'button':
-      return null
+      return 'sticker'
     default:
       return 'unreadable'
   }

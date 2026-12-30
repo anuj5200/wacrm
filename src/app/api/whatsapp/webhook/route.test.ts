@@ -549,9 +549,25 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
       (call) => (call[0] as { triggerType: string }).triggerType,
     )
     expect(triggers).toContain('interactive_reply')
-    // The AI auto-reply must stay out of it — a button tap is not a
-    // free-text question.
-    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    // Nothing consumed the tap, so the AI answers it: a customer who taps
+    // "Yes, interested" must not be met with silence.
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundKind: 'text' }),
+    )
+  })
+
+  it.each([
+    [{ type: 'sticker', sticker: { id: 's', mime_type: 'image/webp' } }, 'sticker'],
+    [{ type: 'audio', audio: { id: 'a', mime_type: 'audio/ogg' } }, 'voice'],
+    [{ type: 'image', image: { id: 'i', mime_type: 'image/jpeg' } }, 'photo'],
+    [{ type: 'image', image: { id: 'i', mime_type: 'image/jpeg', caption: 'my salon' } }, 'text'],
+    [{ type: 'location', location: { latitude: 1, longitude: 2 } }, 'text'],
+    [{ type: 'contacts' }, 'unreadable'],
+  ])('passes %j to the AI as %s', async (message, inboundKind) => {
+    await runWebhook({ id: 'wamid.K1', from: '15551230000', timestamp: '1700000000', ...message })
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundKind }),
+    )
   })
 
   it('falls back to the label when the template button carries no payload', async () => {
