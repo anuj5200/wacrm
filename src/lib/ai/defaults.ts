@@ -49,6 +49,20 @@ export function parseChatAction(text: string): ChatAction | null {
   return text.includes(STOP_MARKER) ? { kind: 'stop' } : null
 }
 
+/**
+ * A contact's name as it may be put in the prompt, or null when it is not one
+ * ("." or a phone number). Customers choose it themselves, so only letters
+ * are kept.
+ */
+export function usableName(name: string | null | undefined): string | null {
+  const clean = (name ?? '')
+    .replace(/[^\p{L}\p{M}' .-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+  return (clean.match(/\p{L}/gu)?.length ?? 0) >= 2 ? clean : null
+}
+
 /** Cap on generated reply length — keeps WhatsApp replies short and
  *  bounds token spend on the caller's own key. */
 export const MAX_OUTPUT_TOKENS = 1024
@@ -90,8 +104,10 @@ export function buildSystemPrompt(args: {
   media?: { kind: 'photo' | 'video'; opening: string; language: string } | null
   /** How to save what the customer says about themselves, see `details.ts`. */
   details?: string | null
+  /** See `usableName`. */
+  customerName?: string | null
 }): string {
-  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media, details } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media, details, customerName } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -121,6 +137,11 @@ export function buildSystemPrompt(args: {
   )
   if (mode === 'auto_reply') {
     parts.push(
+      'Format: at most 3 short lines, with an empty line between them, never one long paragraph. ' +
+        'Ask only one question, on the last line. Make it follow from what the customer just said, and never ask for something they have already told you.',
+      customerName
+        ? `The name saved for this customer is "${customerName}". If it is a person's name, address them by the first name with "ji" in your first reply and now and then after that, and use it for the call without asking for it. If it looks like a business or a nickname, do not use it.`
+        : 'No name is saved for this customer, so greet them without one.',
       'Setting the 15-minute call. Calls start Mon-Fri from 11:00 to 19:45 and Sat from 11:00 to 17:45, India time; Sunday is closed. ' +
         "You need the customer's name, their salon or spa name, one exact date and one exact time. Ask for whatever is missing. " +
         'If they only say a part of the day ("evening") or a day without a time, ask for the exact time. ' +

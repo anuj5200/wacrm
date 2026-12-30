@@ -3,7 +3,7 @@ import { loadAiConfig } from './config'
 import { buildAutoReplyContext, type EarlierTalk } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
-import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
+import { buildSystemPrompt, parseChatAction, usableName, type ChatAction } from './defaults'
 import {
   detailsPrompt,
   loadContactDetails,
@@ -31,7 +31,9 @@ import {
   isAskNamesLine,
   isCannotOpenLine,
   isFollowUpLine,
+  isSameLine,
   isStopLine,
+  spaceLines,
   stopLine,
   unavailableLine,
   type Lang,
@@ -128,6 +130,8 @@ export async function dispatchInboundToAiReply(
       config,
       messages,
       lang: detectLang([
+        // Our own replies count last, for a chat opened by an ad's text.
+        ...messages.filter((m) => m.role === 'assistant').map((m) => m.content),
         ...unanswered,
         ...messages.filter((m) => m.role === 'user').map((m) => m.content),
       ]),
@@ -171,13 +175,17 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    const details = await loadContactDetails(db, accountId, contactId)
+    const [details, customerName] = await Promise.all([
+      loadContactDetails(db, accountId, contactId),
+      loadCustomerName(db, contactId),
+    ])
     const draft = await draftReply(
       thread,
       unanswered,
       earlier,
       media,
       details && detailsPrompt(details),
+      customerName,
     )
     const action = draft && parseChatAction(draft.text)
 
@@ -246,7 +254,7 @@ async function say(thread: Thread, text: string): Promise<void> {
       userId,
       conversationId,
       contactId,
-      text,
+      text: spaceLines(text),
       aiGenerated: true,
     })
   } catch (err) {
@@ -278,6 +286,12 @@ async function loadContext(
   }
 }
 
+/** The saved name, or the one on their WhatsApp profile. */
+async function loadCustomerName(db: Thread['db'], contactId: string): Promise<string | null> {
+  const { data } = await db.from('contacts').select('name').eq('id', contactId).maybeSingle()
+  return usableName(data?.name as string | null | undefined)
+}
+
 /** Retry only while a second full attempt still fits in the webhook's 60 s. */
 const RETRY_WITHIN_MS = 15_000
 
@@ -288,6 +302,7 @@ async function draftReply(
   earlier: EarlierTalk | null,
   media: { kind: 'photo' | 'video'; opening: string } | null,
   details: string | null,
+  customerName: string | null,
 ): Promise<{ text: string; alert: boolean } | null> {
   const { db, config, messages, accountId, conversationId } = thread
 
@@ -321,6 +336,7 @@ async function draftReply(
         unanswered,
         earlier,
         details,
+        customerName,
         media: media && {
           ...media,
           language: thread.lang === 'hi' ? 'Hinglish (Hindi in English letters)' : 'English',
@@ -442,7 +458,7 @@ async function askToType(thread: Thread, kind: UnreadKind): Promise<void> {
   const line = askToTypeLine(kind, thread.lang)
   // Several files sent together get one answer.
   const last = await lastOutbound(thread)
-  if (last?.content_text === line && Date.now() - Date.parse(last.created_at) < 60_000) return
+  if (last && isSameLine(last.content_text ?? '', line) && Date.now() - Date.parse(last.created_at) < 60_000) return
   if (kind !== 'unreadable') await alertTeam(thread)
   await reply(thread, line)
 }

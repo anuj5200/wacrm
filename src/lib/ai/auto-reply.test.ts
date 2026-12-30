@@ -148,7 +148,9 @@ const config = (over: Partial<AiConfig> = {}): AiConfig => ({
 })
 
 const conv = () => h.tables.conversations[0]
-const sent = () => h.engineSendText.mock.calls.map((c) => c[0].text as string)
+// The layout has its own tests, in messages.test.ts.
+const sent = () =>
+  h.engineSendText.mock.calls.map((c) => (c[0].text as string).replace(/\n\n/g, ' '))
 const alerts = () => h.tables.notifications
 const says = (text: string, alert = false) => h.generateReply.mockResolvedValue({ text, alert, usage: null })
 

@@ -16,12 +16,17 @@ const ENGLISH = new Set(
     'have has want need please send tell for of in on at and with yes not would will').split(' '),
 )
 
+/** What a click-to-WhatsApp ad types for the customer. It says nothing about
+ *  their language. */
+const AD_PREFILL = /^\W*(hello|hi)?\W*can i get more info(rmation)? (on|about) this\W*$/i
+
 /** Hinglish or Hindi script gets the Hinglish line; anything else English. */
 export function detectLang(customerTexts: string[]): Lang {
   for (const raw of [...customerTexts].reverse()) {
     // Our own marks, such as "[Photo, not visible to you]", are English.
     const text = raw.replace(/\[[^\]]*\]/g, '')
     if (/[\u0900-\u097F]/.test(text)) return 'hi'
+    if (AD_PREFILL.test(text)) continue
     const words = text.toLowerCase().match(/[a-z]+/g) ?? []
     if (words.some((w) => HINGLISH.has(w))) return 'hi'
     // Names and short answers ("Ok", "Vinita, Ram Salon") say nothing
@@ -35,6 +40,27 @@ const when = (at: Date, lang: Lang) =>
   lang === 'hi'
     ? `${formatIstDate(at)} ko ${formatIstTime(at)}`
     : `${formatIstDate(at)} at ${formatIstTime(at)}`
+
+/** One line again, to compare a sent message with the line it came from. */
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+export const isSameLine = (a: string, b: string) => flat(a) === flat(b)
+
+const SENTENCE_END =
+  /(?<=[\p{L}\p{M}\p{N})"][.!?।])(?<!\b(?:dr|mr|mrs|ms|rs|st|no|approx|a\.m|p\.m)\.)[ \t]+(?=["(]?[\p{Lu}\p{Lo}\p{N}])/iu
+
+/**
+ * Lay a message out as short lines with a gap between them, which is easier
+ * to read on a phone than one paragraph. Breaks the writer made are kept;
+ * a single paragraph becomes at most three lines, the last sentence (the
+ * question) on its own.
+ */
+export function spaceLines(text: string): string {
+  const lines = text.split(/\s*\n\s*/).filter(Boolean)
+  if (lines.length > 1) return lines.join('\n\n')
+  const sentences = text.trim().split(SENTENCE_END)
+  if (sentences.length <= 3) return sentences.join('\n\n')
+  return [sentences[0], sentences.slice(1, -1).join(' '), sentences.at(-1)].join('\n\n')
+}
 
 const THANKS = 'Thank you for your message.'
 
@@ -79,7 +105,7 @@ export function cannotOpenLine(kind: 'photo' | 'video', lang: Lang): string {
 
 export const isCannotOpenLine = (text: string) =>
   (['photo', 'video'] as const).some((kind) =>
-    (['en', 'hi'] as const).some((lang) => text.startsWith(cannotOpenLine(kind, lang))),
+    (['en', 'hi'] as const).some((lang) => flat(text).startsWith(cannotOpenLine(kind, lang))),
   )
 
 /** The call time is agreed and goes to the team. Nothing has checked a
@@ -103,7 +129,7 @@ const STOP_LINES: Record<Lang, string> = {
 }
 
 export const stopLine = (lang: Lang) => STOP_LINES[lang]
-export const isStopLine = (text: string) => Object.values(STOP_LINES).includes(text)
+export const isStopLine = (text: string) => Object.values(STOP_LINES).includes(flat(text))
 
 export function unavailableLine(
   problem: SlotProblem | 'taken',
@@ -141,7 +167,7 @@ const NAME_LINES: Record<Lang, string> = {
 }
 
 export const askNamesLine = (lang: Lang) => NAME_LINES[lang]
-export const isAskNamesLine = (text: string) => Object.values(NAME_LINES).includes(text)
+export const isAskNamesLine = (text: string) => Object.values(NAME_LINES).includes(flat(text))
 
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F]/gu
 
