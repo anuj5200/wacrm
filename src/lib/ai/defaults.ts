@@ -85,8 +85,11 @@ export function buildSystemPrompt(args: {
   /** Older customer messages nobody answered in the chat. */
   unanswered?: string[]
   earlier?: EarlierTalk | null
+  /** The newest message is a photo or video without a caption, and the
+   *  reply will open with `opening`. */
+  media?: { kind: 'photo' | 'video'; opening: string; language: string } | null
 }): string {
-  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -126,12 +129,21 @@ export function buildSystemPrompt(args: {
         'Never write yourself that a call is set, booked, confirmed or scheduled, or that a time is free; only that line can do it.',
       `If the customer clearly asks you to stop messaging them, reply with exactly ${STOP_MARKER} and nothing else. ` +
         'If they only do not want phone calls, respect that, do not offer a call again, and carry on helping in this chat.',
+      'You cannot see photos or videos. When one comes with text, answer the text. Never describe a photo or video or guess what it shows; if the answer depends on it, say you cannot open it here and ask what they need.',
       'If this chat was passed to the team before, that is finished and you are answering again, so carry on normally from the newest message.',
     )
+    if (media) {
+      parts.push(
+        `The newest message is a ${media.kind} without text. The system starts your reply with "${media.opening}" and puts your text right after it, so do not thank them or mention the ${media.kind} again. ` +
+          `Write one short question only, in ${media.language}: the next thing still missing for the 15-minute call, in this order: the salon or spa name, the customer's name, the day and time that suits them. ` +
+          'Skip whatever the customer has already given. If they do not want a call, ask how you can help. ' +
+          `If they asked something just before the ${media.kind}, answer that first in one short sentence.`,
+      )
+    }
     if (earlier) {
       parts.push(
         `The chat up to and including the message that starts "${earlier.lastText.slice(0, 60)}" is old. It ended on ${formatIstDate(earlier.endedAt)} at ${formatIstTime(earlier.endedAt)}. ` +
-          'Words like "today", "tomorrow" or "now" in it mean that time, not the current one. Use it for names and background only. ' +
+          'Words like "today", "tomorrow" or "now" in it mean that time, not the current one. Use it for names and background only, and before setting a call ask once whether the salon name from it is still right. ' +
           'Never bring up a call time from it that has passed; if the customer still wants a call, ask for a new day and time.',
       )
     }

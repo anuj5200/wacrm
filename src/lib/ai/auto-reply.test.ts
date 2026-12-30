@@ -259,8 +259,6 @@ describe('AI auto-reply: every message gets an answer', () => {
 
   it.each([
     ['voice', 'voice note'],
-    ['photo', 'photo'],
-    ['video', 'video'],
     ['document', 'file'],
     ['unreadable', 'message'],
   ] as const)('asks the customer to type instead of a %s and stays on', async (kind, word) => {
@@ -271,10 +269,68 @@ describe('AI auto-reply: every message gets an answer', () => {
     expect(conv().ai_autoreply_disabled).toBe(false)
   })
 
-  it('answers photos sent together once', async () => {
+  it.each(['photo', 'video'] as const)('says it cannot open a %s and asks the next question', async (kind) => {
+    says('What is your salon name?')
+    await receive(null, kind)
+    expect(sent()).toEqual([`Thank you! I cannot open ${kind}s here. What is your salon name?`])
+    expect(conv().ai_autoreply_disabled).toBe(false)
+    expect(alerts()[0].body).toMatch(/^\[(Photo|Video)\]$/)
+    const { messages, systemPrompt } = h.generateReply.mock.calls[0][0]
+    expect(messages.at(-1).content).toMatch(/^\[(Photo|Video), not visible to you\]$/)
+    expect(systemPrompt).toContain(`The newest message is a ${kind} without text`)
+  })
+
+  it('uses Hinglish for a photo in a Hinglish chat', async () => {
+    await receive('Demo chahiye')
+    says('Aapke salon ka naam kya hai?')
     await receive(null, 'photo')
-    await dispatch(add('customer', null, ROWS.photo), 'photo')
+    expect(sent().at(-1)).toBe(
+      'Thank you! Main yahan photo open nahi kar sakta. Aapke salon ka naam kya hai?',
+    )
+  })
+
+  it('still answers a photo when the model fails', async () => {
+    h.generateReply.mockRejectedValue(new Error('down'))
+    await receive(null, 'photo')
+    expect(sent()).toEqual(['Thank you for your message. We will check and reply here shortly.'])
+  })
+
+  it('answers an album once, in whichever order it is handled', async () => {
+    const [a, b, c] = [1, 2, 3].map(() => add('customer', null, ROWS.photo))
+    for (const row of [c, a, b]) await dispatch(row, 'photo')
     expect(sent()).toHaveLength(1)
+    // One more straight after the answer.
+    vi.advanceTimersByTime(10_000)
+    await dispatch(add('customer', null, ROWS.video), 'video')
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('answers an album stamped the same second as the reply before it', async () => {
+    await receive('Hello team please')
+    const album = [1, 2].map(() =>
+      add('customer', null, { ...ROWS.photo, created_at: new Date(Date.now() - 500).toISOString() }),
+    )
+    for (const row of album) await dispatch(row, 'photo')
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('answers a photo that follows a new question', async () => {
+    await receive(null, 'photo')
+    vi.advanceTimersByTime(5000)
+    const question = add('customer', 'What is the price?')
+    vi.advanceTimersByTime(2000)
+    const photo = add('customer', null, ROWS.photo)
+    await dispatch(question)
+    await dispatch(photo, 'photo')
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('answers the caption of a photo', async () => {
+    await dispatch(add('customer', 'Is this camera supported?', ROWS.photo))
+    expect(sent()).toEqual(['Hello!'])
+    expect(h.generateReply.mock.calls[0][0].messages.at(-1).content).toBe(
+      '[Photo, not visible to you] Is this camera supported?',
+    )
   })
 
   it('answers a sticker', async () => {

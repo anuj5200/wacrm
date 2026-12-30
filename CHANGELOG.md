@@ -30,6 +30,10 @@ Please install this update soon.
 
 - **Calls can be booked on Google Calendar.** Connect a calendar under
   Settings > Calendar. See `docs/calendar-booking.md`.
+- **Better replies to photos and videos.** The AI says it cannot open them and
+  asks the next question it needs, instead of asking what they are about.
+- **Old chats are dated.** The AI no longer takes "12 PM today" from an older
+  part of a chat for today.
 
 - **072 can stop with a message.** It does so when a conversation points
   to a contact of another account. Nothing is changed in that case. The

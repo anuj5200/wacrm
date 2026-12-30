@@ -18,7 +18,9 @@ const ENGLISH = new Set(
 
 /** Hinglish or Hindi script gets the Hinglish line; anything else English. */
 export function detectLang(customerTexts: string[]): Lang {
-  for (const text of [...customerTexts].reverse()) {
+  for (const raw of [...customerTexts].reverse()) {
+    // Our own marks, such as "[Photo, not visible to you]", are English.
+    const text = raw.replace(/\[[^\]]*\]/g, '')
     if (/[\u0900-\u097F]/.test(text)) return 'hi'
     const words = text.toLowerCase().match(/[a-z]+/g) ?? []
     if (words.some((w) => HINGLISH.has(w))) return 'hi'
@@ -51,7 +53,7 @@ export function followUpLine(lang: Lang, now: Date): string {
 
 export const isFollowUpLine = (text: string) => text.startsWith(THANKS)
 
-export type UnreadKind = 'voice' | 'photo' | 'video' | 'document' | 'unreadable'
+export type UnreadKind = 'voice' | 'document' | 'unreadable'
 
 /** Messages the AI cannot read: ask for text and carry on. */
 export function askToTypeLine(kind: UnreadKind, lang: Lang): string {
@@ -61,11 +63,24 @@ export function askToTypeLine(kind: UnreadKind, lang: Lang): string {
       ? `Sorry, aapka ${what} yahan open nahi ho paya. Kya aap please type karke bhej sakte hain?`
       : `Sorry, we could not open that ${what} here. Could you please type it instead?`
   }
-  const what = kind === 'document' ? 'file' : kind
   return lang === 'hi'
-    ? `Thank you, aapka ${what} mil gaya. Aap iske baare mein kya jaanna chahte hain, please type karke batayein?`
-    : `Thank you, we have received your ${what}. Could you please type what you would like to know about it?`
+    ? 'Thank you, aapka file mil gaya. Aap iske baare mein kya jaanna chahte hain, please type karke batayein?'
+    : 'Thank you, we have received your file. Could you please type what you would like to know about it?'
 }
+
+/** Opens the reply to a photo or video without a caption. Fixed, so the
+ *  customer is never led to think it was looked at; the model adds the
+ *  next question after it. */
+export function cannotOpenLine(kind: 'photo' | 'video', lang: Lang): string {
+  return lang === 'hi'
+    ? `Thank you! Main yahan ${kind} open nahi kar sakta.`
+    : `Thank you! I cannot open ${kind}s here.`
+}
+
+export const isCannotOpenLine = (text: string) =>
+  (['photo', 'video'] as const).some((kind) =>
+    (['en', 'hi'] as const).some((lang) => text.startsWith(cannotOpenLine(kind, lang))),
+  )
 
 /** The call time is agreed and goes to the team. Nothing has checked a
  *  calendar, so this does not say "booked". */
