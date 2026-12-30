@@ -484,6 +484,15 @@ export function DealForm({
               />
             </div>
 
+            {deal?.meta_report && (
+              <p className="text-xs text-muted-foreground">
+                {t(`metaReport.${deal.meta_report.skip_reason ?? deal.meta_report.status}`)}
+                {deal.meta_report.status === "failed" && deal.meta_report.error
+                  ? ` (${deal.meta_report.error})`
+                  : null}
+              </p>
+            )}
+
             {deal && (
               <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
                 <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">

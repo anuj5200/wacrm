@@ -31,6 +31,10 @@ Please install this update soon.
 > inbox does not load without it. Contacts tagged "Junk" become junk. See
 > `docs/pipeline-leads.md`.
 
+> **Migration required for reporting qualified leads to Meta:** apply
+> `supabase/migrations/079_meta_lead_reports.sql`. Nothing is reported until
+> you follow `docs/meta-lead-reports.md`.
+
 > **Migration required for call reminders:** apply
 > `supabase/migrations/076_demo_call_reminders.sql`, then follow "Turn on
 > reminders" in `docs/calendar-booking.md`.

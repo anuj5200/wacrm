@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import type { Pipeline, PipelineStage, Deal } from "@/types";
+import type { Pipeline, PipelineStage, Deal, MetaLeadReport } from "@/types";
 import { PipelineBoard } from "@/components/pipelines/pipeline-board";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
@@ -102,15 +102,26 @@ export default function PipelinesPage() {
 
   const loadDeals = useCallback(
     async (pipelineId: string) => {
-      const { data } = await supabase
-        .from("deals")
-        .select(
-          "*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)",
-        )
-        .eq("pipeline_id", pipelineId)
-        .order("created_at", { ascending: false });
+      const [{ data }, reports] = await Promise.all([
+        supabase
+          .from("deals")
+          .select(
+            "*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)",
+          )
+          .eq("pipeline_id", pipelineId)
+          .order("created_at", { ascending: false }),
+        // On its own, so the board still loads before migration 079.
+        supabase
+          .from("meta_lead_reports")
+          .select("contact_id, status, skip_reason, error"),
+      ]);
+      const reportOf = new Map(
+        ((reports.data ?? []) as MetaLeadReport[]).map((r) => [r.contact_id, r]),
+      );
       // Marking a customer as junk takes their lead off the board.
-      return ((data ?? []) as Deal[]).filter((d) => !d.contact?.is_junk);
+      return ((data ?? []) as Deal[])
+        .filter((d) => !d.contact?.is_junk)
+        .map((d) => ({ ...d, meta_report: reportOf.get(d.contact_id ?? "") }));
     },
     [supabase],
   );

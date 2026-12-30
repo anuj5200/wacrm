@@ -59,7 +59,12 @@ export default function PrivacyPage() {
             Platform. Data is stored with our hosting and database
             providers solely to operate the service. We share data with
             third parties only where needed to run Abitzu CRM or where
-            required by law.
+            required by law. If you came to us from an ad on Facebook or
+            Instagram and our team finds that our software fits your
+            business, we tell Meta that the ad led to a suitable enquiry, so
+            that our ads reach similar businesses. We send only Meta&apos;s
+            own reference for the ad click, not your name, phone number or
+            messages.
           </p>
         </section>
 

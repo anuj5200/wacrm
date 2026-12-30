@@ -422,6 +422,15 @@ export interface Deal {
   contact?: Contact;
   stage?: PipelineStage;
   assignee?: Profile;
+  meta_report?: MetaLeadReport;
+}
+
+/** Whether Meta was told that the team qualified this lead (migration 079). */
+export interface MetaLeadReport {
+  contact_id: string;
+  status: 'waiting' | 'sending' | 'sent' | 'skipped' | 'failed' | 'unconfirmed';
+  skip_reason: 'no_ad_click' | 'test_number' | 'junk' | null;
+  error: string | null;
 }
 
 export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';

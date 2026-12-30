@@ -847,7 +847,8 @@
       "noContact": "연락처 없음",
       "won": "성사",
       "lost": "실패",
-      "demo": "데모: {time}"
+      "demo": "데모: {time}",
+      "reportedToMeta": "Meta에 보고됨"
     },
     "form": {
       "editDeal": "딜 수정",
@@ -893,7 +894,17 @@
       "toastDeleted": "딜이 삭제되었습니다",
       "demoTime": "데모 시간 (45분)",
       "demoTimeHint": "인도 시간 기준입니다. 저장하면 데모가 Google Calendar에 추가되고 리드가 데모 단계로 이동합니다.",
-      "toastFailedDemo": "데모를 캘린더에 저장하지 못했습니다."
+      "toastFailedDemo": "데모를 캘린더에 저장하지 못했습니다.",
+      "metaReport": {
+        "waiting": "Meta: 이 리드가 적격임을 알릴 예정입니다.",
+        "sending": "Meta: 지금 알리는 중입니다.",
+        "sent": "Meta: 이 리드가 적격임을 알렸습니다.",
+        "failed": "Meta: 알리지 못했습니다. 다시 시도하려면 리드를 다른 단계로 옮겼다가 되돌리세요.",
+        "unconfirmed": "Meta: 보냈지만 Meta가 확인하지 않았습니다. 다시 보내지 않습니다.",
+        "no_ad_click": "Meta: WhatsApp 광고에서 온 리드가 아니어서 알리지 않았습니다.",
+        "test_number": "Meta: 테스트 번호여서 알리지 않았습니다.",
+        "junk": "Meta: 정크 고객이어서 알리지 않았습니다."
+      }
     },
     "settings": {
       "managePipeline": "파이프라인 관리",

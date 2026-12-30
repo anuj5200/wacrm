@@ -91,6 +91,13 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         </p>
       )}
 
+      {deal.meta_report?.status === "sent" && (
+        <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
+          <Check className="h-3 w-3" />
+          {t("reportedToMeta")}
+        </p>
+      )}
+
       {deal.notes && (
         <p className="mt-2 line-clamp-3 text-xs text-muted-foreground break-words">{deal.notes}</p>
       )}
