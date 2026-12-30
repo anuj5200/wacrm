@@ -192,6 +192,24 @@ describe('AI auto-reply: every message gets an answer', () => {
     expect(conv()).toMatchObject({ ai_autoreply_disabled: false, ai_reply_count: 1 })
   })
 
+  it('dates an older conversation, so its "today" is not taken for today', async () => {
+    add('bot', 'Perfect, 12 PM today it is!', { created_at: '2026-12-29T18:31:00.000Z' })
+    await receive('Hello')
+    const prompt = () => h.generateReply.mock.calls.at(-1)![0].systemPrompt as string
+    expect(prompt()).toContain(
+      'starts "Perfect, 12 PM today it is!" is old. It ended on Wed, 30 Dec at 12:01 AM.',
+    )
+    // Still dated on the next message of the new conversation.
+    await receive('Features?')
+    expect(prompt()).toContain('It ended on Wed, 30 Dec at 12:01 AM.')
+  })
+
+  it('does not call a running conversation old', async () => {
+    await receive('Hello')
+    await receive('Features?')
+    expect(h.generateReply.mock.calls.at(-1)![0].systemPrompt).not.toContain('is old. It ended')
+  })
+
   it('grounds the reply in retrieved knowledge', async () => {
     h.retrieveKnowledge.mockResolvedValue(['Returns accepted within 30 days.'])
     await receive('returns?')

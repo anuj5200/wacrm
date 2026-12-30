@@ -31,6 +31,16 @@ export async function buildConversationContext(
  *  normally answers well within it. */
 const SAME_BURST_MS = 60_000
 
+/** A longer silence than this starts a new conversation. */
+const NEW_TALK_MS = 2 * 60 * 60_000
+
+/** Where an older conversation in the history ended. The model sees no
+ *  dates, so without this it reads an old "12 PM today" as today. */
+export interface EarlierTalk {
+  lastText: string
+  endedAt: Date
+}
+
 /**
  * The same history for the auto-reply bot, with customer messages that
  * never got an answer (sent while the bot was off, or before a person
@@ -44,7 +54,7 @@ const SAME_BURST_MS = 60_000
 export async function buildAutoReplyContext(
   db: SupabaseClient,
   conversationId: string,
-): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+): Promise<{ messages: ChatMessage[]; unanswered: string[]; earlier: EarlierTalk | null }> {
   const rows = await loadMessages(db, conversationId, aiContextMessageLimit())
   let first = rows.length - 1
   while (
@@ -58,8 +68,19 @@ export async function buildAutoReplyContext(
   }
   let old = first
   while (old > 0 && rows[old - 1].sender_type === 'customer') old--
+  const kept = [...rows.slice(0, old), ...rows.slice(Math.max(first, 0))]
+  const sentAt = (m: DbMessage) => Date.parse(m.created_at ?? '')
+  let start = kept.length - 1
+  while (start > 0 && !(sentAt(kept[start]) - sentAt(kept[start - 1]) > NEW_TALK_MS)) start--
   return {
-    messages: [...rows.slice(0, old), ...rows.slice(Math.max(first, 0))].map(toChatMessage),
+    messages: kept.map(toChatMessage),
+    earlier:
+      start > 0
+        ? {
+            lastText: toChatMessage(kept[start - 1]).content,
+            endedAt: new Date(sentAt(kept[start - 1])),
+          }
+        : null,
     unanswered: rows.slice(old, Math.max(first, 0)).map((m) => toChatMessage(m).content),
   }
 }

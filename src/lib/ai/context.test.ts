@@ -95,6 +95,6 @@ describe('buildAutoReplyContext', () => {
   })
 
   it('handles an empty history', async () => {
-    expect(await load()).toEqual({ messages: [], unanswered: [] })
+    expect(await load()).toEqual({ messages: [], unanswered: [], earlier: null })
   })
 })

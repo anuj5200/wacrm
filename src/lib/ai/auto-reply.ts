@@ -1,6 +1,6 @@
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
-import { buildAutoReplyContext } from './context'
+import { buildAutoReplyContext, type EarlierTalk } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
@@ -112,7 +112,7 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    const { messages, unanswered } = await loadContext(db, conversationId)
+    const { messages, unanswered, earlier } = await loadContext(db, conversationId)
     const thread: Thread = {
       db,
       config,
@@ -157,7 +157,7 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    const draft = await draftReply(thread, unanswered)
+    const draft = await draftReply(thread, unanswered, earlier)
 
     if (
       inboundMessageId &&
@@ -225,12 +225,12 @@ async function reply(thread: Thread, text: string): Promise<void> {
 async function loadContext(
   db: Thread['db'],
   conversationId: string,
-): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+): Promise<{ messages: ChatMessage[]; unanswered: string[]; earlier: EarlierTalk | null }> {
   try {
     return await buildAutoReplyContext(db, conversationId)
   } catch (err) {
     console.error('[ai auto-reply] history lookup failed:', err)
-    return { messages: [], unanswered: [] }
+    return { messages: [], unanswered: [], earlier: null }
   }
 }
 
@@ -241,6 +241,7 @@ const RETRY_WITHIN_MS = 15_000
 async function draftReply(
   thread: Thread,
   unanswered: string[],
+  earlier: EarlierTalk | null,
 ): Promise<{ text: string; alert: boolean } | null> {
   const { db, config, messages, accountId, conversationId } = thread
 
@@ -272,6 +273,7 @@ async function draftReply(
         mode: 'auto_reply',
         knowledge,
         unanswered,
+        earlier,
       })
       const { text, alert, usage } = await generateReply({
         config,

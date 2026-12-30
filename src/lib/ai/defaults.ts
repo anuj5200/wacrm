@@ -1,5 +1,6 @@
 import type { AiProvider } from './types'
-import { describeClock } from '@/lib/booking/hours'
+import { describeClock, formatIstDate, formatIstTime } from '@/lib/booking/hours'
+import type { EarlierTalk } from './context'
 
 // ============================================================
 // Tunables + prompt scaffold for the AI reply assistant.
@@ -83,8 +84,9 @@ export function buildSystemPrompt(args: {
   now?: Date
   /** Older customer messages nobody answered in the chat. */
   unanswered?: string[]
+  earlier?: EarlierTalk | null
 }): string {
-  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [] } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -126,6 +128,13 @@ export function buildSystemPrompt(args: {
         'If they only do not want phone calls, respect that, do not offer a call again, and carry on helping in this chat.',
       'If this chat was passed to the team before, that is finished and you are answering again, so carry on normally from the newest message.',
     )
+    if (earlier) {
+      parts.push(
+        `The chat up to and including the message that starts "${earlier.lastText.slice(0, 60)}" is old. It ended on ${formatIstDate(earlier.endedAt)} at ${formatIstTime(earlier.endedAt)}. ` +
+          'Words like "today", "tomorrow" or "now" in it mean that time, not the current one. Use it for names and background only. ' +
+          'Never bring up a call time from it that has passed; if the customer still wants a call, ask for a new day and time.',
+      )
+    }
     if (unanswered.length > 0) {
       parts.push(
         'Earlier customer messages that got no reply in this chat; a person may have dealt with them. ' +
