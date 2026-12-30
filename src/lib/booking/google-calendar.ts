@@ -85,3 +85,14 @@ export async function deleteEvent(config: BookingConfig, id: string): Promise<vo
     throw new Error(`Google event delete failed (${res.status})`)
   }
 }
+
+/** When the event starts now, or null when someone removed it. */
+export async function getEventStart(config: BookingConfig, id: string): Promise<Date | null> {
+  const res = await call(config, 'GET', `${eventsPath(config)}/${id}`)
+  if (res.status === 404 || res.status === 410) return null
+  if (!res.ok) throw new Error(`Google event read failed (${res.status})`)
+  const data = (await res.json()) as { status?: string; start?: { dateTime?: string } }
+  if (data.status === 'cancelled') return null
+  if (!data.start?.dateTime) throw new Error('Google event has no start time')
+  return new Date(data.start.dateTime)
+}

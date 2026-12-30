@@ -26,10 +26,16 @@ Please install this update soon.
 > `supabase/migrations/075_calendar_booking.sql`. Until it is applied, agreed
 > call times go to the team as before.
 
+> **Migration required for call reminders:** apply
+> `supabase/migrations/076_demo_call_reminders.sql`, then follow "Turn on
+> reminders" in `docs/calendar-booking.md`.
+
 ### What you may notice
 
 - **Calls can be booked on Google Calendar.** Connect a calendar under
   Settings > Calendar. See `docs/calendar-booking.md`.
+- **Call reminders.** Customers can get a WhatsApp reminder 1 hour before a
+  booked call.
 - **Better replies to photos and videos.** The AI says it cannot open them and
   asks the next question it needs, instead of asking what they are about.
 - **Old chats are dated.** The AI no longer takes "12 PM today" from an older
