@@ -1,4 +1,5 @@
 import type { AiProvider } from './types'
+import { describeClock } from '@/lib/booking/hours'
 
 // ============================================================
 // Tunables + prompt scaffold for the AI reply assistant.
@@ -17,11 +18,35 @@ export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
 }
 
 /**
- * Sentinel the model is instructed to emit (in auto-reply mode) when it
- * can't confidently help and a human should take over. Parsed and
- * stripped by `generateReply`.
+ * Added by the model to a reply when a person should look at the chat too.
+ * The reply still goes out and the AI keeps answering; the server alerts
+ * the handoff agent. Parsed and stripped by `generateReply`.
  */
-export const HANDOFF_SENTINEL = '[[HANDOFF]]'
+export const ALERT_SENTINEL = '[[ALERT]]'
+
+/**
+ * What the model outputs (alone) once a call time is agreed, or when the
+ * customer wants no more messages. These are the only two things that stop
+ * the AI on a chat. The server checks the time and writes the customer's
+ * message itself.
+ */
+export type ChatAction =
+  | { kind: 'call'; date: string; time: string; name: string; salon: string }
+  | { kind: 'stop' }
+
+const CALL_MARKER = /\[\[CALL\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\]\]/
+const STOP_MARKER = '[[STOP]]'
+
+export function parseChatAction(text: string): ChatAction | null {
+  const call = CALL_MARKER.exec(text)
+  if (call) {
+    const [date, time, name, salon] = call
+      .slice(1)
+      .map((part) => part.replace(/\s+/g, ' ').trim().slice(0, 80))
+    return { kind: 'call', date, time, name, salon }
+  }
+  return text.includes(STOP_MARKER) ? { kind: 'stop' } : null
+}
 
 /** Cap on generated reply length — keeps WhatsApp replies short and
  *  bounds token spend on the caller's own key. */
@@ -55,8 +80,11 @@ export function buildSystemPrompt(args: {
   mode: 'draft' | 'auto_reply'
   /** Knowledge-base excerpts retrieved for the current question. */
   knowledge?: string[]
+  now?: Date
+  /** Older customer messages nobody answered in the chat. */
+  unanswered?: string[]
 }): string {
-  const { userPrompt, mode, knowledge } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [] } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -69,7 +97,8 @@ export function buildSystemPrompt(args: {
 
   if (mode === 'auto_reply') {
     parts.push(
-      `You are replying automatically with no human in the loop. If you cannot confidently and safely help — the customer explicitly asks for a human, is upset or complaining, or the request needs information you do not have — reply with exactly ${HANDOFF_SENTINEL} and nothing else. A human agent will then take over. Prefer handing off over guessing.`,
+      'You are replying automatically and you answer every message yourself. Never leave a message without a reply. ' +
+        `If the customer asks for a person, is upset, needs support, or asks something you do not have the answer to, say in one polite line that the team has been informed and will reply here, and add ${ALERT_SENTINEL} at the very end. Do not guess. You stay in the chat and keep answering after that.`,
     )
   }
 
@@ -77,10 +106,39 @@ export function buildSystemPrompt(args: {
     parts.push(`Business context and instructions:\n${userPrompt.trim()}`)
   }
 
+  // After the account's own prompt, so these win where the two differ.
+  parts.push(
+    `${describeClock(now)} Use this for greetings, "today", "tomorrow" and any date. Never offer or accept a time that has passed.`,
+    'Tone: polite and professional, like a good front-desk person. Never address anyone as "Bhai", "Bhaiya" or "Bro". No slang (such as "kya haal hai") and no emojis, even if the customer uses them.',
+    'You can only send text in this chat. Never say you will send or share a link, calendar invite, video, photo, file or email, and never promise something you cannot do in this reply.',
+  )
+  if (mode === 'auto_reply') {
+    parts.push(
+      'Setting the 15-minute call. Calls start Mon-Fri from 11:00 to 19:45 and Sat from 11:00 to 17:45, India time; Sunday is closed. ' +
+        "You need the customer's name, their salon or spa name, one exact date and one exact time. Ask for whatever is missing. " +
+        'If they only say a part of the day ("evening") or a day without a time, ask for the exact time. ' +
+        'When the newest message gives the last of these four, or agrees to a time you offered, reply with exactly this line and nothing else:\n' +
+        '[[CALL|YYYY-MM-DD|HH:MM|customer name|salon name]]\n' +
+        'Use the 24-hour clock and take the date from the list of days above. Leave a name empty if the customer will not share it. ' +
+        'The system then confirms the time to the customer and passes the chat to the team. ' +
+        'Never write yourself that a call is set, booked, confirmed or scheduled, or that a time is free; only that line can do it.',
+      `If the customer clearly asks you to stop messaging them, reply with exactly ${STOP_MARKER} and nothing else. ` +
+        'If they only do not want phone calls, respect that, do not offer a call again, and carry on helping in this chat.',
+      'If this chat was passed to the team before, that is finished and you are answering again, so carry on normally from the newest message.',
+    )
+    if (unanswered.length > 0) {
+      parts.push(
+        'Earlier customer messages that got no reply in this chat; a person may have dealt with them. ' +
+          'Use them only as background and answer the newest message:\n' +
+          unanswered.map((m) => `- ${m.slice(0, 300)}`).join('\n'),
+      )
+    }
+  }
+
   if (knowledge && knowledge.length > 0) {
     const fallback =
       mode === 'auto_reply'
-        ? `if they don't cover the question, do not guess — reply with exactly ${HANDOFF_SENTINEL} so a human can help`
+        ? `if they don't cover the question, do not guess; say the team will confirm here and add ${ALERT_SENTINEL} at the end`
         : "if they don't cover the question, don't guess — say you'll check and follow up"
     parts.push(
       'Knowledge base — excerpts from the business\'s own documentation, retrieved for this question. ' +

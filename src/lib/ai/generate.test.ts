@@ -45,23 +45,23 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('parseGeneration', () => {
-  it('returns text with no handoff', () => {
+  it('returns text with no alert', () => {
     expect(parseGeneration('Hello there')).toEqual({
       text: 'Hello there',
-      handoff: false,
+      alert: false,
       usage: null,
     })
   })
 
-  it('detects + strips the handoff sentinel', () => {
-    expect(parseGeneration('[[HANDOFF]]')).toEqual({
+  it('detects + strips the alert marker', () => {
+    expect(parseGeneration('[[ALERT]]')).toEqual({
       text: '',
-      handoff: true,
+      alert: true,
       usage: null,
     })
-    expect(parseGeneration('Let me get a human [[HANDOFF]]')).toEqual({
-      text: 'Let me get a human',
-      handoff: true,
+    expect(parseGeneration('The team will reply here. [[ALERT]]')).toEqual({
+      text: 'The team will reply here.',
+      alert: true,
       usage: null,
     })
   })
@@ -70,7 +70,7 @@ describe('parseGeneration', () => {
     const usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15 }
     expect(parseGeneration('Hi', usage)).toEqual({
       text: 'Hi',
-      handoff: false,
+      alert: false,
       usage,
     })
   })
@@ -94,7 +94,7 @@ describe('generateReply — OpenAI', () => {
 
     expect(res).toEqual({
       text: 'Sure — happy to help!',
-      handoff: false,
+      alert: false,
       usage: { promptTokens: 42, completionTokens: 8, totalTokens: 50 },
     })
     const [url, opts] = fetchMock.mock.calls[0]
@@ -153,7 +153,7 @@ describe('generateReply — Anthropic', () => {
     // Anthropic reports input/output only — total is summed by normalizeUsage.
     expect(res).toEqual({
       text: 'Hi there!',
-      handoff: false,
+      alert: false,
       usage: { promptTokens: 30, completionTokens: 6, totalTokens: 36 },
     })
     const [url, opts] = fetchMock.mock.calls[0]
@@ -162,11 +162,11 @@ describe('generateReply — Anthropic', () => {
     expect(opts.headers['anthropic-version']).toBeTruthy()
   })
 
-  it('detects handoff in the model output', async () => {
+  it('detects an alert in the model output', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        okResponse({ content: [{ type: 'text', text: '[[HANDOFF]]' }] }),
+        okResponse({ content: [{ type: 'text', text: '[[ALERT]]' }] }),
       ),
     )
     const res = await generateReply({
@@ -174,7 +174,7 @@ describe('generateReply — Anthropic', () => {
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'I want to speak to a person' }],
     })
-    expect(res.handoff).toBe(true)
+    expect(res.alert).toBe(true)
     expect(res.text).toBe('')
   })
 
@@ -225,7 +225,7 @@ describe('generateReply — OpenAI-compatible', () => {
 
     expect(result).toEqual({
       text: 'Gateway reply',
-      handoff: false,
+      alert: false,
       usage: { promptTokens: 12, completionTokens: 4, totalTokens: 16 },
     })
     const [url, opts] = fetchMock.mock.calls[0]

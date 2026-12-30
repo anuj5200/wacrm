@@ -1,18 +1,42 @@
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
-import { buildConversationContext } from './context'
+import { buildAutoReplyContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
-import { buildSystemPrompt } from './defaults'
+import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
+import type { AiConfig, ChatMessage } from './types'
+import { formatIstDate, formatIstTime, freeStarts, parseIst, slotProblem } from '@/lib/booking/hours'
+import {
+  askNamesLine,
+  askToTypeLine,
+  callSetLine,
+  cleanTone,
+  detectLang,
+  followUpLine,
+  isAskNamesLine,
+  isFollowUpLine,
+  isStopLine,
+  stopLine,
+  unavailableLine,
+  type Lang,
+  type UnreadKind,
+} from '@/lib/booking/messages'
 import {
   engineSendText,
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+
+/**
+ * What arrived. `text` (including button taps and locations) and stickers
+ * are answered by the model. The rest it cannot read, so the customer is
+ * asked to type.
+ */
+export type InboundKind = 'text' | 'sticker' | UnreadKind
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -26,6 +50,8 @@ interface DispatchArgs {
    *  a typing indicator (which also marks it read) is shown while the
    *  reply is generated. Optional so older callers keep working. */
   inboundMessageId?: string
+  /** Defaults to `text`. */
+  inboundKind?: InboundKind
 }
 
 /**
@@ -36,12 +62,18 @@ interface DispatchArgs {
  * runner's contract: it owns its try/catch and NEVER throws — a failing
  * or slow LLM call must not affect the webhook's 200 to Meta.
  *
- * Eligibility gates (any → silent no-op):
+ * The rule: while the AI owns a chat, every message gets a reply. It stops
+ * only when a call time is agreed, the reply cap is reached, or the
+ * customer asks for no more messages, and each of those sends one line and
+ * passes the chat to the handoff agent. When the model fails or wants a
+ * person to look, the customer still gets a reply, the agent is alerted
+ * and the AI stays on.
+ *
+ * Silent only when:
  *   - AI off / auto-reply disabled for the account
- *   - a human agent is assigned (they own the thread)
- *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
- *   - there's nothing to reply to
+ *   - a person has the chat (see `acknowledgeAfterHandover`)
+ *   - an automation already answered this message
+ *   - a newer message is about to be answered together with this one
  *
  * The 24h WhatsApp session window is inherently open here — we're
  * reacting to a customer message that just landed — so no separate
@@ -56,6 +88,7 @@ export async function dispatchInboundToAiReply(
     contactId,
     configOwnerUserId,
     inboundMessageId,
+    inboundKind = 'text',
   } = args
 
   try {
@@ -64,182 +97,453 @@ export async function dispatchInboundToAiReply(
     const config = await loadAiConfig(accountId)
     if (!config || !config.autoReplyEnabled) return
 
-    // Deterministic, user-configured responders win over the LLM — the
-    // caller already excludes messages a Flow consumed. Message-level
-    // automations (`new_message_received` / `keyword_match`) are
-    // dispatched independently for this same inbound and may send their
-    // own reply, so if the account has any active one we stand down to
-    // avoid double-texting the customer. (Relationship triggers like
-    // `first_inbound_message` don't count — they're not per-message
-    // auto-responders.)
-    const { data: autoResponders } = await db
-      .from('automations')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('is_active', true)
-      .in('trigger_type', ['new_message_received', 'keyword_match'])
-      .limit(1)
-    if (autoResponders && autoResponders.length > 0) return
+    if (await automationReplied(db, accountId, conversationId, inboundMessageId)) return
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count, ai_handoff_summary')
       .eq('id', conversationId)
       .maybeSingle()
-    if (convErr || !conv) return
-    if (conv.assigned_agent_id) return // a human owns this thread
-    if (conv.ai_autoreply_disabled) return // handed off / turned off here
-    // Cheap early-out; the authoritative cap check is the atomic claim
-    // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
-
-    const messages = await buildConversationContext(db, conversationId)
-    if (messages.length === 0) return
-
-    // Account-wide throttle on the shared BYO key. The per-conversation
-    // cap bounds one thread; this bounds a burst across many threads (a
-    // marketing blast landing 200 replies at once) so we never run the
-    // owner's key past the provider's rate limit. Over the limit → skip
-    // the auto-reply; the inbound still sits in the inbox for a human.
-    const acctLimit = checkRateLimit(
-      `ai-autoreply:${accountId}`,
-      RATE_LIMITS.aiAutoReplyAccount,
-    )
-    if (!acctLimit.success) {
-      console.warn(
-        `[ai auto-reply] account ${accountId} hit the per-account rate limit — skipping this inbound.`,
-      )
+    if (convErr || !conv) {
+      console.error('[ai auto-reply] conversation lookup failed:', convErr)
       return
     }
 
-    // Every gate has passed — we're committed to attempting a reply, so
-    // show the customer "typing…" (and mark their message read) while the
+    const { messages, unanswered } = await loadContext(db, conversationId)
+    const thread: Thread = {
+      db,
+      config,
+      messages,
+      lang: detectLang([
+        ...unanswered,
+        ...messages.filter((m) => m.role === 'user').map((m) => m.content),
+      ]),
+      replyCount: conv.ai_reply_count ?? 0,
+      accountId,
+      conversationId,
+      contactId,
+      userId: configOwnerUserId,
+    }
+
+    if (conv.ai_autoreply_disabled) {
+      // The note is only there when the AI itself handed the chat over.
+      if (conv.ai_handoff_summary) await acknowledgeAfterHandover(thread)
+      return
+    }
+    if (conv.assigned_agent_id) return // a human owns this thread
+
+    if (inboundKind !== 'text' && inboundKind !== 'sticker') {
+      await askToType(thread, inboundKind)
+      return
+    }
+    if (inboundKind === 'sticker') messages.push({ role: 'user', content: '[Sticker]' })
+    if (messages.length === 0) {
+      await askToType(thread, 'unreadable')
+      return
+    }
+
+    // The authoritative cap check is the atomic claim in `reply` (this
+    // read can race a concurrent inbound).
+    if (await atReplyCap(thread)) return
+
+    // Show the customer "typing…" (and mark their message read) while the
     // retrieval + LLM round trips run. Meta clears the indicator after
-    // 25 s or when our reply lands, whichever is first, so there's
-    // nothing to undo on the handoff / no-text path. Strictly
+    // 25 s or when our reply lands, whichever is first. Strictly
     // best-effort: a failed indicator must never cost us the reply.
     if (inboundMessageId) {
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    // Ground the reply in the account's knowledge base (best-effort).
-    const knowledge = await retrieveKnowledge(
-      db,
-      accountId,
-      config,
-      latestUserMessage(messages),
-    )
-
-    const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
-      mode: 'auto_reply',
-      knowledge,
-    })
-
-    const { text, handoff, usage } = await generateReply({
-      config,
-      systemPrompt,
-      messages,
-    })
-
-    // Record token spend on the account's BYO key. Fire-and-forget so it
-    // never adds latency to the customer-facing send: `logAiUsage`
-    // swallows its own errors, so the floating promise can't reject.
-    // Logged regardless of handoff — the provider call happened either
-    // way.
-    void logAiUsage(db, {
-      accountId,
-      conversationId,
-      mode: 'auto_reply',
-      provider: config.provider,
-      model: config.model,
-      usage,
-    })
-
-    if (handoff || !text) {
-      // The model can't (or shouldn't) answer — stop auto-replying on
-      // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled), (b) route the conversation to the
-      // configured handoff agent — null leaves it in the shared queue —
-      // and (c) leave a short internal note so whoever picks it up has
-      // context. Assigning fires the `on_conversation_assigned` trigger,
-      // which notifies the agent.
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-      await db
-        .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
-        .eq('id', conversationId)
-      // Only set the assignee when a target is configured AND the thread
-      // isn't already owned — never stomp an existing human assignment.
-      if (config.handoffAgentId) {
-        await db
-          .from('conversations')
-          .update({ assigned_agent_id: config.handoffAgentId })
-          .eq('id', conversationId)
-          .is('assigned_agent_id', null)
-      }
-      return
-    }
+    const draft = await draftReply(thread, unanswered)
 
     if (
       inboundMessageId &&
-      (await hasNewerInbound(db, conversationId, inboundMessageId))
+      (await newerInboundWillBeAnswered(db, conversationId, inboundMessageId))
     ) {
       return
     }
 
-    // Atomically claim a reply slot: the cap check + increment happen in
-    // one UPDATE, so concurrent inbounds can never overshoot the cap. If
-    // another inbound just took the last slot, `claimed` is false and we
-    // skip the send. (We consume a slot slightly before the send lands —
-    // fail-safe: under-reply rather than over-reply.)
-    const { data: claimed, error: claimErr } = await db.rpc(
-      'claim_ai_reply_slot',
-      {
-        conversation_id: conversationId,
-        max_replies: config.autoReplyMaxPerConversation,
-      },
-    )
-    if (claimErr) {
-      // A real error here (vs. losing the cap race) is almost always a
-      // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
-      // service role, or the migration not applied. Log it loudly: a
-      // silent return makes "auto-reply never fires" undiagnosable.
-      console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr)
+    const action = draft && parseChatAction(draft.text)
+    if (action) {
+      await runAction(thread, action)
       return
     }
-    if (claimed !== true) return
 
+    // Anything else that looks like a marker is never for the customer.
+    const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*\]\]/g, ''))
+    if (!text || draft?.alert) await alertTeam(thread)
+    await reply(thread, text || followUpLine(thread.lang, new Date()))
+  } catch (err) {
+    console.error('[ai auto-reply] dispatch failed:', err)
+  }
+}
+
+/** One conversation being answered, and how to reach the customer. */
+interface Thread {
+  db: ReturnType<typeof supabaseAdmin>
+  config: AiConfig
+  messages: ChatMessage[]
+  lang: Lang
+  replyCount: number
+  accountId: string
+  conversationId: string
+  contactId: string
+  userId: string
+}
+
+async function say(thread: Thread, text: string): Promise<void> {
+  const { accountId, userId, conversationId, contactId } = thread
+  try {
     await engineSendText({
       accountId,
-      userId: configOwnerUserId,
+      userId,
       conversationId,
       contactId,
       text,
       aiGenerated: true,
     })
   } catch (err) {
-    console.error('[ai auto-reply] dispatch failed:', err)
+    // Not re-sent: WhatsApp may have accepted it before the error.
+    await alertTeam(thread)
+    throw err
   }
 }
 
-async function hasNewerInbound(
-  db: ReturnType<typeof supabaseAdmin>,
+/** Send one counted AI reply. */
+async function reply(thread: Thread, text: string): Promise<void> {
+  if (await claimReplySlot(thread)) await say(thread, text)
+  // A concurrent message took the last slot. Does nothing when the slot
+  // was refused because a person has just taken the chat.
+  else await capReached(thread)
+}
+
+/** The history, or none if it cannot be read: a lookup error must not
+ *  leave the customer without an answer. */
+async function loadContext(
+  db: Thread['db'],
+  conversationId: string,
+): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+  try {
+    return await buildAutoReplyContext(db, conversationId)
+  } catch (err) {
+    console.error('[ai auto-reply] history lookup failed:', err)
+    return { messages: [], unanswered: [] }
+  }
+}
+
+/** Retry only while a second full attempt still fits in the webhook's 60 s. */
+const RETRY_WITHIN_MS = 15_000
+
+/** The model's answer, or null when it could not give one. */
+async function draftReply(
+  thread: Thread,
+  unanswered: string[],
+): Promise<{ text: string; alert: boolean } | null> {
+  const { db, config, messages, accountId, conversationId } = thread
+
+  // Account-wide throttle on the shared BYO key. The per-conversation
+  // cap bounds one thread; this bounds a burst across many threads (a
+  // marketing blast landing 200 replies at once) so we never run the
+  // owner's key past the provider's rate limit.
+  const acctLimit = checkRateLimit(
+    `ai-autoreply:${accountId}`,
+    RATE_LIMITS.aiAutoReplyAccount,
+  )
+  if (!acctLimit.success) {
+    console.warn(`[ai auto-reply] account ${accountId} hit the per-account rate limit.`)
+    return null
+  }
+
+  const started = Date.now()
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Ground the reply in the account's knowledge base (best-effort).
+      const knowledge = await retrieveKnowledge(
+        db,
+        accountId,
+        config,
+        latestUserMessage(messages),
+      )
+      const systemPrompt = buildSystemPrompt({
+        userPrompt: config.systemPrompt,
+        mode: 'auto_reply',
+        knowledge,
+        unanswered,
+      })
+      const { text, alert, usage } = await generateReply({
+        config,
+        systemPrompt,
+        messages,
+      })
+
+      // Record token spend on the account's BYO key. Fire-and-forget so
+      // it never adds latency to the customer-facing send: `logAiUsage`
+      // swallows its own errors, so the floating promise can't reject.
+      void logAiUsage(db, {
+        accountId,
+        conversationId,
+        mode: 'auto_reply',
+        provider: config.provider,
+        model: config.model,
+        usage,
+      })
+      return { text, alert }
+    } catch (err) {
+      console.error('[ai auto-reply] generation failed:', err)
+      if (attempt > 1 || Date.now() - started > RETRY_WITHIN_MS) return null
+    }
+  }
+}
+
+/** Do what the model asked, and tell the customer what really happened. */
+async function runAction(thread: Thread, action: ChatAction): Promise<void> {
+  const { lang, messages } = thread
+  if (action.kind === 'stop') {
+    await handOff(thread, stopLine(lang), 'Customer asked for no more messages.')
+    return
+  }
+
+  const now = new Date()
+  const start = parseIst(action.date, action.time)
+  const problem = start ? slotProblem(start, now) : 'closed'
+  if (!start || problem) {
+    const from = start && problem === 'closed' ? start : now
+    const alternatives = problem === 'too_far' ? [] : freeStarts(from, now)
+    await reply(thread, unavailableLine(problem ?? 'closed', alternatives, lang))
+    return
+  }
+  // Ask for the names once. A customer who will not share them still gets
+  // their call.
+  const asked = messages.some((m) => m.role === 'assistant' && isAskNamesLine(m.content))
+  if ((!action.name || !action.salon) && !asked) {
+    await reply(thread, askNamesLine(lang))
+    return
+  }
+  await handOff(
+    thread,
+    callSetLine(start, lang),
+    `Call set for ${formatIstDate(start)} at ${formatIstTime(start)}. ` +
+      `Name: ${action.name || 'not given'}. Salon: ${action.salon || 'not given'}.`,
+  )
+}
+
+/** Ask for text instead of a message the AI cannot read. The team is
+ *  alerted too, since a person can open most of them in the inbox. */
+async function askToType(thread: Thread, kind: UnreadKind): Promise<void> {
+  if (await atReplyCap(thread)) return
+  const line = askToTypeLine(kind, thread.lang)
+  // Several photos sent together get one answer.
+  const last = await lastOutbound(thread)
+  if (last?.content_text === line && Date.now() - Date.parse(last.created_at) < 60_000) return
+  if (kind !== 'unreadable') await alertTeam(thread)
+  await reply(thread, line)
+}
+
+async function atReplyCap(thread: Thread): Promise<boolean> {
+  if (thread.replyCount < thread.config.autoReplyMaxPerConversation) return false
+  await capReached(thread)
+  return true
+}
+
+async function capReached(thread: Thread): Promise<void> {
+  await handOff(thread, followUpLine(thread.lang, new Date()), 'Reply limit reached.')
+}
+
+/**
+ * Atomically claim a reply slot: the cap check + increment happen in one
+ * UPDATE, so concurrent inbounds can never overshoot the cap. False means
+ * another inbound took the last slot or a person took the thread. (We
+ * consume a slot slightly before the send lands — fail-safe: under-reply
+ * rather than over-reply.)
+ */
+async function claimReplySlot(thread: Thread): Promise<boolean> {
+  const { data: claimed, error } = await thread.db.rpc('claim_ai_reply_slot', {
+    conversation_id: thread.conversationId,
+    max_replies: thread.config.autoReplyMaxPerConversation,
+  })
+  if (error) {
+    // A real error here (vs. losing the cap race) is almost always a
+    // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
+    // service role, or the migration not applied. Log it loudly: a
+    // silent return makes "auto-reply never fires" undiagnosable.
+    console.error('[ai auto-reply] claim_ai_reply_slot failed:', error)
+    return false
+  }
+  return claimed === true
+}
+
+/**
+ * Stop auto-replying on this thread and hand it to a person: pause the
+ * bot (sticky until re-enabled), leave a short internal note, route the
+ * chat to the configured handoff agent (null leaves it in the shared
+ * queue; assigning notifies them), and tell the customer in one line.
+ *
+ * The pause is conditional on the bot still being on, so of several
+ * messages arriving together only one sends the line.
+ */
+async function handOff(thread: Thread, line: string, note: string): Promise<void> {
+  const { db, config, conversationId } = thread
+  const { data: paused, error } = await db
+    .from('conversations')
+    .update({
+      ai_autoreply_disabled: true,
+      ai_handoff_summary: `${note} ${buildHandoffSummary({
+        messages: thread.messages,
+        replyCount: thread.replyCount,
+      })}`,
+    })
+    .eq('id', conversationId)
+    .eq('ai_autoreply_disabled', false)
+    .is('assigned_agent_id', null)
+    .select('id')
+  if (error) {
+    console.error('[ai auto-reply] handoff failed:', error)
+    return
+  }
+  if (!paused || paused.length === 0) return
+
+  // Never stomp an existing human assignment.
+  if (config.handoffAgentId) {
+    await db
+      .from('conversations')
+      .update({ assigned_agent_id: config.handoffAgentId })
+      .eq('id', conversationId)
+      .is('assigned_agent_id', null)
+  } else {
+    await alertTeam(thread)
+  }
+  await say(thread, line)
+}
+
+/**
+ * The customer wrote after the AI handed the chat over. Alert the team
+ * and, until a person has replied, tell the customer once that they will.
+ */
+async function acknowledgeAfterHandover(thread: Thread): Promise<void> {
+  await alertTeam(thread)
+  const last = await lastOutbound(thread)
+  if (last?.sender_type === 'agent') return
+  const text = last?.content_text ?? ''
+  if (isFollowUpLine(text) || isStopLine(text)) return
+  await say(thread, followUpLine(thread.lang, new Date()))
+}
+
+/** Stored as is: `notificationText` shows this title instead of the
+ *  assignment wording. */
+const ALERT_TITLE = 'Customer needs a reply'
+
+/** Notify the handoff agent without taking the chat away from the AI.
+ *  Best-effort, and one unread alert per chat is enough. */
+async function alertTeam(thread: Thread): Promise<void> {
+  const { db, accountId, conversationId, contactId, messages } = thread
+  const userId = thread.config.handoffAgentId ?? thread.userId
+  try {
+    const { data: unread } = await db
+      .from('notifications')
+      .select('id')
+      .eq('conversation_id', conversationId)
+      .eq('user_id', userId)
+      .eq('title', ALERT_TITLE)
+      .is('read_at', null)
+      .limit(1)
+    if (unread && unread.length > 0) return
+    const { error } = await db.from('notifications').insert({
+      account_id: accountId,
+      user_id: userId,
+      // The only type the table allows.
+      type: 'conversation_assigned',
+      conversation_id: conversationId,
+      contact_id: contactId,
+      title: ALERT_TITLE,
+      body: latestUserMessage(messages).slice(0, 160) || null,
+    })
+    if (error) throw error
+  } catch (err) {
+    console.error('[ai auto-reply] team alert failed:', err)
+  }
+}
+
+async function lastOutbound(thread: Thread): Promise<{
+  sender_type: string
+  content_text: string | null
+  created_at: string
+} | null> {
+  const { data } = await thread.db
+    .from('messages')
+    .select('sender_type, content_text, created_at')
+    .eq('conversation_id', thread.conversationId)
+    .in('sender_type', ['agent', 'bot'])
+    .order('created_at', { ascending: false })
+    .limit(1)
+  return data?.[0] ?? null
+}
+
+/**
+ * Whether a message automation answered this inbound, in which case the AI
+ * stands down to avoid double-texting. The webhook awaits automations
+ * before calling us, so their send is already stored. An automation that
+ * is only waiting (a follow-up an hour later) does not silence the AI.
+ */
+async function automationReplied(
+  db: Thread['db'],
+  accountId: string,
+  conversationId: string,
+  inboundMessageId: string | undefined,
+): Promise<boolean> {
+  const { data: active } = await db
+    .from('automations')
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('is_active', true)
+    .in('trigger_type', ['new_message_received', 'keyword_match', 'interactive_reply'])
+    .limit(1)
+  if (!active || active.length === 0 || !inboundMessageId) return false
+
+  const { data: inbound } = await db
+    .from('messages')
+    .select('created_at')
+    .eq('conversation_id', conversationId)
+    .eq('message_id', inboundMessageId)
+    .limit(1)
+  if (!inbound || inbound.length === 0) return false
+  const { data: sent } = await db
+    .from('messages')
+    .select('id')
+    .eq('conversation_id', conversationId)
+    .eq('sender_type', 'bot')
+    .eq('ai_generated', false)
+    .gte('created_at', inbound[0].created_at)
+    .limit(1)
+  return !!sent && sent.length > 0
+}
+
+/** True when a newer message has arrived that the model will answer
+ *  together with this one. A newer voice note does not count: it only gets
+ *  a request to type. WhatsApp times are whole seconds, so for two messages
+ *  in the same second neither counts as newer: two replies are better than
+ *  none. */
+async function newerInboundWillBeAnswered(
+  db: Thread['db'],
   conversationId: string,
   inboundMessageId: string,
 ): Promise<boolean> {
   const { data, error } = await db
     .from('messages')
-    .select('message_id')
+    .select('message_id, content_type, content_text, media_type, created_at')
     .eq('conversation_id', conversationId)
     .eq('sender_type', 'customer')
     .order('created_at', { ascending: false })
-    .limit(1)
-  if (error || !data || data.length === 0) return false
-  return data[0].message_id !== inboundMessageId
+    .limit(20)
+  const own = data?.find((m) => m.message_id === inboundMessageId)
+  if (error || !data || !own) return false
+  const { content_type, content_text, media_type, created_at } = data[0]
+  if (created_at === own.created_at) return false
+  const sticker = content_type === 'image' && media_type === 'image/webp'
+  const readable =
+    !!content_text?.trim() &&
+    !content_text.startsWith('[Unsupported message type') &&
+    !['audio', 'document'].includes(content_type)
+  return sticker || readable
 }
 
 /**

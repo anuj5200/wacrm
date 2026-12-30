@@ -7,7 +7,11 @@ export function notificationText(
   names: { actor?: string | null; contact?: string | null },
   t: Translate
 ): { title: string; body: string | undefined } {
-  if (notification.type !== 'conversation_assigned') {
+  // The AI's alerts share the assignment type but carry their own title.
+  if (
+    notification.type !== 'conversation_assigned' ||
+    notification.title === 'Customer needs a reply'
+  ) {
     return { title: notification.title, body: notification.body };
   }
   return {

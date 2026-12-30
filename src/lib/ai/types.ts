@@ -58,10 +58,10 @@ export interface ProviderResult {
 
 /** Outcome of a generation call. */
 export interface GenerateResult {
-  /** The reply text, with any handoff sentinel stripped. */
+  /** The reply text, with the alert marker stripped. */
   text: string
-  /** True when the model asked to hand off to a human (auto-reply mode). */
-  handoff: boolean
+  /** True when a person should look at the chat too (auto-reply mode). */
+  alert: boolean
   /** Provider token usage for this call, or null when unavailable. */
   usage: AiUsage | null
 }

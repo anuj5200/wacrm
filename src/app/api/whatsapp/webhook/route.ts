@@ -26,7 +26,7 @@ import { isSignedByAccountApp } from '@/lib/whatsapp/app-binding'
 import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
-import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import { dispatchInboundToAiReply, type InboundKind } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
   applyBroadcastRecipientStatus,
@@ -952,12 +952,15 @@ async function processMessage(
     }).catch((err) => console.error('[automations] dispatch failed:', err))
   }
 
-  // AI auto-reply. Runs only for plain-text inbound the deterministic
-  // flow runner did NOT consume (flows win over the LLM), and only when
-  // the account has enabled it. Awaited inside `after()` (same reason as
-  // the webhook dispatch below); `dispatchInboundToAiReply` owns its
-  // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  // AI auto-reply. Runs only for inbound the deterministic flow runner did
+  // NOT consume (flows win over the LLM), and only when the account has
+  // enabled it. Everything a customer can send goes through it, including
+  // media and button taps, so no message is left without a reply.
+  // Awaited inside `after()` (same reason as the webhook dispatch below);
+  // `dispatchInboundToAiReply` owns its eligibility gates + try/catch and
+  // never throws.
+  const inboundKind = aiInboundKind(message, inboundText)
+  if (!contentConsumed) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -966,6 +969,7 @@ async function processMessage(
       // Lets the bot show "typing…" (and mark the message read) while
       // the reply is generated.
       inboundMessageId: message.id,
+      inboundKind,
     })
   }
 
@@ -983,6 +987,32 @@ async function processMessage(
     content_type: contentType,
     text: contentText,
   })
+}
+
+/** How the AI should treat this message; null means stay quiet. */
+function aiInboundKind(
+  message: WhatsAppMessage,
+  text: string
+): InboundKind {
+  switch (message.type) {
+    case 'text':
+    case 'location':
+    case 'interactive':
+    case 'button':
+      return text.trim() ? 'text' : 'unreadable'
+    case 'image':
+      return text.trim() ? 'text' : 'photo'
+    case 'video':
+      return text.trim() ? 'text' : 'video'
+    case 'audio':
+      return 'voice'
+    case 'document':
+      return 'document'
+    case 'sticker':
+      return 'sticker'
+    default:
+      return 'unreadable'
+  }
 }
 
 async function parseMessageContent(
