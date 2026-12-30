@@ -119,6 +119,7 @@ function uuid(prefix: string, i: number) {
 function contacts(n: number): Row[] {
   return Array.from({ length: n }, (_, i) => ({
     id: uuid('c', i),
+    is_junk: false,
     phone: `+1555${String(i).padStart(7, '0')}`,
   }));
 }
@@ -136,6 +137,7 @@ const noCsv = async (): Promise<Contact[]> => [];
 function contactsWithPhones(phones: string[], offset = 0): Row[] {
   return phones.map((phone, i) => ({
     id: uuid('p', offset + i),
+    is_junk: false,
     phone,
     phone_normalized: phone.replace(/\D/g, ''),
   }));

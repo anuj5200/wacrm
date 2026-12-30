@@ -26,6 +26,11 @@ Please install this update soon.
 > `supabase/migrations/075_calendar_booking.sql`. Until it is applied, agreed
 > call times go to the team as before.
 
+> **Migration required for Prospects and Junk:** apply
+> `supabase/migrations/078_inbox_folders.sql` **before** updating the code; the
+> inbox does not load without it. Contacts tagged "Junk" become junk. See
+> `docs/pipeline-leads.md`.
+
 > **Migration required for call reminders:** apply
 > `supabase/migrations/076_demo_call_reminders.sql`, then follow "Turn on
 > reminders" in `docs/calendar-booking.md`.

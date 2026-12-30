@@ -21,6 +21,8 @@ import { ModeToggle } from "@/components/layout/mode-toggle";
 const pageTitles: Record<string, string> = {
   "/dashboard": "dashboard",
   "/inbox": "inbox",
+  "/prospects": "prospects",
+  "/junk": "junk",
   "/notifications": "notifications",
   "/contacts": "contacts",
   "/pipelines": "pipelines",

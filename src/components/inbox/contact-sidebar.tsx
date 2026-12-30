@@ -34,13 +34,16 @@ import { format } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
+import { CustomerDetails } from "@/components/contacts/customer-details";
 import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  /** Changes when a message arrives, which may have brought new details. */
+  refreshKey?: string;
 }
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({ contact, refreshKey }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
   const dateLocale = getDateLocale(useLocale());
   const tThread = useTranslations("Inbox.messageThread");
@@ -222,6 +225,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               </div>
             )}
           </div>
+
+          <div className="my-4 border-t border-border" />
+          <CustomerDetails key={contact.id} contact={contact} refreshKey={refreshKey} />
 
           {/* Divider */}
           <div className="my-4 border-t border-border" />

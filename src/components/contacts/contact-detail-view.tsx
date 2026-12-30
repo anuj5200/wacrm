@@ -42,6 +42,8 @@ import {
   LayoutTemplate,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { DetailInput } from '@/components/contacts/customer-details';
+import { orderDetailFields } from '@/lib/contacts/detail-fields';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import { contactHandle } from '@/lib/whatsapp/wa-identity';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
@@ -163,7 +165,7 @@ export function ContactDetailView({
         .eq('contact_id', contactId),
     ]);
 
-    if (fieldsRes.data) setCustomFields(fieldsRes.data);
+    if (fieldsRes.data) setCustomFields(orderDetailFields(fieldsRes.data as CustomField[]));
     if (valuesRes.data) {
       const map: Record<string, string> = {};
       valuesRes.data.forEach((v) => {
@@ -658,13 +660,11 @@ export function ContactDetailView({
                         <Label className="text-muted-foreground text-xs capitalize">
                           {field.field_name}
                         </Label>
-                        <Input
+                        <DetailInput
+                          field={field}
                           value={customValues[field.id] ?? ''}
-                          onChange={(e) =>
-                            setCustomValues((prev) => ({
-                              ...prev,
-                              [field.id]: e.target.value,
-                            }))
+                          onChange={(value) =>
+                            setCustomValues((prev) => ({ ...prev, [field.id]: value }))
                           }
                           placeholder={t('enterCustomField', { name: field.field_name })}
                           className="bg-muted border-border text-foreground h-8 text-sm placeholder:text-muted-foreground"

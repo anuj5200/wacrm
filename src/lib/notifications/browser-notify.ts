@@ -1,3 +1,4 @@
+import { FOLDER_PATH } from "@/lib/inbox/folders";
 import type { ContentType, SenderType } from "@/types";
 
 /**
@@ -175,13 +176,13 @@ export function pickContactDisplayName(contact: {
 /**
  * Which conversation the user is looking at, derived from the URL. The
  * inbox mirrors its selection into `/inbox?c=<id>` (router.replace on
- * select), so this needs no shared React state.
+ * select), as do Prospect and Junk, so this needs no shared React state.
  */
 export function viewedConversationFromLocation(
   pathname: string,
   search: string,
 ): string | null {
-  if (pathname.replace(/\/+$/, "") !== "/inbox") return null;
+  if (!Object.values(FOLDER_PATH).includes(pathname.replace(/\/+$/, ""))) return null;
   return new URLSearchParams(search).get("c") || null;
 }
 

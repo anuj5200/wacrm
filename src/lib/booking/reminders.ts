@@ -119,7 +119,7 @@ async function remind(db: SupabaseClient, row: DueBooking, now: Date): Promise<O
       .select('reminders_live, test_phones')
       .eq('account_id', row.account_id)
       .maybeSingle(),
-    db.from('contacts').select('phone').eq('id', row.contact_id).maybeSingle(),
+    db.from('contacts').select('phone, is_junk').eq('id', row.contact_id).maybeSingle(),
     db.from('conversations').select('user_id').eq('id', row.conversation_id).maybeSingle(),
     db
       .from('messages')
@@ -130,6 +130,8 @@ async function remind(db: SupabaseClient, row: DueBooking, now: Date): Promise<O
   ])
   const failed = [connection, contact, conversation, replies].find((r) => r.error)
   if (failed) throw new Error(`reminder details lookup failed: ${failed.error?.message}`)
+
+  if (contact.data?.is_junk) return { status: 'skipped' }
 
   const phone = normalizePhone((contact.data?.phone as string | null) ?? '')
   const allowed =

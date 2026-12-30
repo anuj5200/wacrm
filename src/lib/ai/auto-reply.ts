@@ -4,6 +4,13 @@ import { buildAutoReplyContext, type EarlierTalk } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
+import {
+  detailsPrompt,
+  loadContactDetails,
+  parseLearnedDetails,
+  saveLearnedDetails,
+  withCallNames,
+} from './details'
 import { buildHandoffSummary } from './handoff'
 import { recordLead, type Lead } from './leads'
 import { logAiUsage } from './usage'
@@ -164,7 +171,27 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    const draft = await draftReply(thread, unanswered, earlier, media)
+    const details = await loadContactDetails(db, accountId, contactId)
+    const draft = await draftReply(
+      thread,
+      unanswered,
+      earlier,
+      media,
+      details && detailsPrompt(details),
+    )
+    const action = draft && parseChatAction(draft.text)
+
+    // Before the check below: the answer may be left to a newer message, but
+    // what the customer has said is known now.
+    if (draft && details) {
+      const learned = parseLearnedDetails(draft.text, details.fields)
+      await saveLearnedDetails(
+        db,
+        accountId,
+        contactId,
+        action?.kind === 'call' ? withCallNames(learned, details.fields, action) : learned,
+      )
+    }
 
     if (
       inboundMessageId &&
@@ -174,14 +201,14 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    const action = draft && parseChatAction(draft.text)
     if (action) {
       await runAction(thread, action)
       return
     }
 
-    // Anything else that looks like a marker is never for the customer.
-    const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*\]\]/g, ''))
+    // Anything else that looks like a marker is never for the customer, nor
+    // is one that was cut short.
+    const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*(\]\]?|$)/g, ''))
     // A person can open the photo or video in the inbox.
     if (!text || draft?.alert || media) await alertTeam(thread)
     if (!text || draft?.alert) {
@@ -260,6 +287,7 @@ async function draftReply(
   unanswered: string[],
   earlier: EarlierTalk | null,
   media: { kind: 'photo' | 'video'; opening: string } | null,
+  details: string | null,
 ): Promise<{ text: string; alert: boolean } | null> {
   const { db, config, messages, accountId, conversationId } = thread
 
@@ -292,6 +320,7 @@ async function draftReply(
         knowledge,
         unanswered,
         earlier,
+        details,
         media: media && {
           ...media,
           language: thread.lang === 'hi' ? 'Hinglish (Hindi in English letters)' : 'English',

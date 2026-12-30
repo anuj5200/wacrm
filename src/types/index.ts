@@ -122,6 +122,8 @@ export interface Contact {
   avatar_url?: string;
   referral_source?: ContactReferralSource | null;
   referral_received_at?: string | null;
+  /** Hidden from the inbox, prospects, pipeline and broadcasts (migration 078). */
+  is_junk?: boolean;
   created_at: string;
   updated_at: string;
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
@@ -171,6 +173,8 @@ export interface ContactNote {
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
 
+export type ConversationFolder = "inbox" | "prospect" | "junk";
+
 export interface Conversation {
   id: string;
   user_id: string;
@@ -198,6 +202,8 @@ export interface Conversation {
   ai_autoreply_disabled?: boolean;
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
+  /** Which list the chat is in. Kept by the database (migration 078). */
+  folder?: ConversationFolder;
 }
 
 // ============================================================
