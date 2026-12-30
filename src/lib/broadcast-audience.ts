@@ -86,7 +86,7 @@ export function fetchContactsByIds(
 ): Promise<Contact[]> {
   return withContext('contacts', () =>
     fetchAllInChunks<Contact, string>(ids, (slice, from, to) =>
-      db.from('contacts').select('*').in('id', slice).order('id').range(from, to),
+      db.from('contacts').select('*').eq('is_junk', false).in('id', slice).order('id').range(from, to),
     ),
   );
 }
@@ -97,7 +97,7 @@ export function fetchAllContacts(
 ): Promise<Contact[]> {
   return withContext('contacts', () =>
     fetchAllPages<Contact>((from, to) => {
-      const query = db.from('contacts').select('*');
+      const query = db.from('contacts').select('*').eq('is_junk', false);
       const filtered = phonePattern
         ? query.like('phone_normalized', phonePattern)
         : query;
@@ -115,6 +115,7 @@ export function fetchCountryContactIds(
       db
         .from('contacts')
         .select('id')
+        .eq('is_junk', false)
         .like('phone_normalized', phonePattern)
         .order('id')
         .range(from, to),
@@ -223,7 +224,8 @@ export async function countAudience(
   if (audience.type === 'all') {
     const { count, error } = await db
       .from('contacts')
-      .select('id', { count: 'exact', head: true });
+      .select('id', { count: 'exact', head: true })
+      .eq('is_junk', false);
     if (error) throw new Error(`Failed to count contacts: ${error.message}`);
     const total = count ?? 0;
     const excluded = await fetchExcludedIds(db, audience);

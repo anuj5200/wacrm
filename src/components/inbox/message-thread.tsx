@@ -3,6 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { useCan } from "@/hooks/use-can";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
 import { presenceLabel } from "@/lib/presence";
@@ -24,6 +25,8 @@ import {
   Check,
   Clock,
   ArrowLeft,
+  Ban,
+  Undo2,
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
@@ -103,6 +106,7 @@ interface MessageThreadProps {
    * mobile only.
    */
   onBack?: () => void;
+  onJunkChange: (conversation: Conversation, junk: boolean) => void;
   /**
    * Increment to force the messages + reactions fetch effects to refire.
    * Parent bumps this on realtime reconnect / tab visibility → visible
@@ -183,6 +187,7 @@ export function MessageThread({
   onStatusChange,
   onAssignChange,
   onBack,
+  onJunkChange,
   resyncToken = 0,
   onRefresh,
   contactPanelOpen,
@@ -258,6 +263,7 @@ export function MessageThread({
       refreshTimerRef.current = null;
     }, 700);
   }, [isRefreshing, onRefresh]);
+  const canSend = useCan("send-messages");
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
   // Which attachment the media viewer is showing. Lives here rather than in
   // the bubble so the viewer can page through every image/video in the
@@ -991,6 +997,7 @@ export function MessageThread({
 
   const displayName = contact.name || contactHandle(contact);
   const messageGroups = groupMessagesByDate(messages);
+  const isJunk = conversation.folder === "junk";
   const currentStatus = STATUS_OPTIONS.find(
     (s) => s.value === conversation.status
   );
@@ -1096,6 +1103,19 @@ export function MessageThread({
               <RefreshCw
                 className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
               />
+            </button>
+          )}
+
+          {canSend && (
+            <button
+              type="button"
+              onClick={() => onJunkChange(conversation, !isJunk)}
+              title={isJunk ? t("notJunk") : t("markJunk")}
+              aria-label={isJunk ? t("notJunk") : t("markJunk")}
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              {isJunk ? <Undo2 className="h-3 w-3" /> : <Ban className="h-3 w-3" />}
+              <span className="hidden sm:inline">{isJunk ? t("notJunk") : t("markJunk")}</span>
             </button>
           )}
 
@@ -1282,18 +1302,20 @@ export function MessageThread({
       {/* AI auto-reply banner — take over an active bot, or resume it
           after a handoff. Renders nothing unless the account has
           auto-reply configured. */}
-      <AiThreadBanner
-        conversationId={conversation.id}
-        disabled={conversation.ai_autoreply_disabled ?? false}
-        handoffSummary={conversation.ai_handoff_summary}
-        assignedAgentId={assignedAgentId}
-        currentUserId={user?.id}
-        onChange={(patch) => {
-          if ("assigned_agent_id" in patch) {
-            onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
-          }
-        }}
-      />
+      {!isJunk && (
+        <AiThreadBanner
+          conversationId={conversation.id}
+          disabled={conversation.ai_autoreply_disabled ?? false}
+          handoffSummary={conversation.ai_handoff_summary}
+          assignedAgentId={assignedAgentId}
+          currentUserId={user?.id}
+          onChange={(patch) => {
+            if ("assigned_agent_id" in patch) {
+              onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
+            }
+          }}
+        />
+      )}
 
       {/* Composer */}
       <MessageComposer

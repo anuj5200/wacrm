@@ -11,9 +11,21 @@ The AI auto-reply adds customers to one sales pipeline.
   `new_lead`. The AI never moves a lead back, and leaves alone any lead the
   team has moved further, won or lost.
 - The reason is at the top of the lead's notes, which the card shows.
-- Customers who ask for no more messages, and contacts tagged **Junk**, are not
-  added. Tagging a contact **Junk** also hides their lead on the board.
-- Chats the AI is still handling stay in the inbox only.
+- Customers who ask for no more messages, and those marked as junk, are not
+  added.
+
+## Inbox, Prospects and Junk
+
+- **Inbox:** chats without a lead.
+- **Prospects:** chats move here when the customer gets a lead, whether the AI
+  or a person adds it, and leave when the lead is deleted.
+- **Junk:** **Mark as junk** closes the chat and hides the customer from the
+  inbox, prospects, pipeline, contacts and broadcasts. **Not junk** puts all of
+  it back. If the number writes again, it comes back by itself with the AI on,
+  as a new customer. One that still has a lead comes back to Prospects.
+
+The AI saves what customers say about themselves to the contact's custom fields
+and name. It never changes a field that staff have edited or cleared.
 
 ## Demos
 

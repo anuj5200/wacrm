@@ -803,6 +803,17 @@ async function processMessage(
     receivedAt
   )
 
+  // A junk number that writes again starts over as a new customer: back in
+  // the inbox, with the AI on.
+  if (contactRecord.is_junk) {
+    const { error: junkError } = await supabaseAdmin().rpc('set_contact_junk', {
+      p_contact_id: contactRecord.id,
+      p_junk: false,
+      p_fresh_start: true,
+    })
+    if (junkError) console.error('Error bringing a junk contact back:', junkError)
+  }
+
   // Update conversation. The unread bump is done DB-side (migration 037's
   // bump_conversation_on_inbound) rather than as a read-modify-write of the
   // snapshot loaded above: two inbound messages for the same conversation

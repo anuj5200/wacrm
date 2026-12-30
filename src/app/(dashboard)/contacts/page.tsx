@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag } from '@/types';
+import type { Contact, Tag, ContactTag, CustomField } from '@/types';
+import { orderDetailFields } from '@/lib/contacts/detail-fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -69,7 +70,12 @@ const PAGE_SIZE = 25;
 
 interface ContactWithTags extends Contact {
   tags?: Tag[];
+  /** Custom field id to value. */
+  details?: Record<string, string>;
 }
+
+/** How many of the customer details get a column; the rest are on the contact. */
+const DETAIL_COLUMNS = 2;
 
 export default function ContactsPage() {
   const t = useTranslations('Contacts.page');
@@ -84,6 +90,8 @@ export default function ContactsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
+  const [showJunk, setShowJunk] = useState(false);
+  const [detailFields, setDetailFields] = useState<CustomField[]>([]);
   // Tag filter — contacts shown must have ANY of these tags (OR).
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [countryCode, setCountryCode] = useState<string | null>(null);
@@ -156,6 +164,7 @@ export default function ContactsPage() {
         p_phone_pattern: phonePattern,
         p_limit: PAGE_SIZE,
         p_offset: from,
+        p_include_junk: showJunk,
       });
       if (seq !== fetchSeq.current) return; // superseded by a newer fetch
       if (error) {
@@ -174,6 +183,7 @@ export default function ContactsPage() {
         .order('created_at', { ascending: false })
         .range(from, to);
 
+      if (!showJunk) query = query.eq('is_junk', false);
       const searchFilter = contactSearchFilter(term, { includeEmail: true });
       if (searchFilter) query = query.or(searchFilter);
       if (phonePattern) query = query.like('phone_normalized', phonePattern);
@@ -212,10 +222,13 @@ export default function ContactsPage() {
 
     // Fetch tags for these contacts
     const contactIds = contactRows.map((c) => c.id);
-    const { data: contactTags } = await supabase
-      .from('contact_tags')
-      .select('contact_id, tag_id')
-      .in('contact_id', contactIds);
+    const [{ data: contactTags }, { data: values }] = await Promise.all([
+      supabase.from('contact_tags').select('contact_id, tag_id').in('contact_id', contactIds),
+      supabase
+        .from('contact_custom_values')
+        .select('contact_id, custom_field_id, value')
+        .in('contact_id', contactIds),
+    ]);
     if (seq !== fetchSeq.current) return; // superseded by a newer fetch
 
     const tagsByContact: Record<string, string[]> = {};
@@ -224,16 +237,22 @@ export default function ContactsPage() {
       tagsByContact[ct.contact_id].push(ct.tag_id);
     });
 
+    const detailsByContact: Record<string, Record<string, string>> = {};
+    for (const v of values ?? []) {
+      (detailsByContact[v.contact_id] ??= {})[v.custom_field_id] = v.value ?? '';
+    }
+
     const enriched: ContactWithTags[] = contactRows.map((c) => ({
       ...c,
       tags: (tagsByContact[c.id] ?? [])
         .map((tid) => tagsMap[tid])
         .filter(Boolean),
+      details: detailsByContact[c.id],
     }));
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, countryCode, tagsMap, t]);
+  }, [supabase, page, search, selectedTagIds, countryCode, showJunk, tagsMap, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -243,6 +262,22 @@ export default function ContactsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchTags();
   }, [fetchTags]);
+
+  useEffect(() => {
+    if (customFieldsOpen) return; // fetched again once the manager closes
+    let cancelled = false;
+    supabase
+      .from('custom_fields')
+      .select('*')
+      .then(({ data }) => {
+        if (!cancelled && data) {
+          setDetailFields(orderDetailFields(data as CustomField[]).slice(0, DETAIL_COLUMNS));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, customFieldsOpen]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -496,6 +531,17 @@ export default function ContactsPage() {
             }}
             className="shrink-0 hover:bg-muted"
           />
+
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 px-1 text-sm text-muted-foreground">
+            <Checkbox
+              checked={showJunk}
+              onCheckedChange={(checked) => {
+                setShowJunk(checked === true);
+                setPage(0);
+              }}
+            />
+            {t('showJunk')}
+          </label>
         </div>
 
         {/* Active tag-filter chips */}
@@ -579,8 +625,13 @@ export default function ContactsPage() {
               </TableHead>
               <TableHead className="text-muted-foreground">{t('tableColumns.name')}</TableHead>
               <TableHead className="text-muted-foreground">{t('tableColumns.phone')}</TableHead>
-              <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.email')}</TableHead>
-              <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.company')}</TableHead>
+              {detailFields.map((field) => (
+                <TableHead key={field.id} className="text-muted-foreground hidden md:table-cell">
+                  {field.field_name}
+                </TableHead>
+              ))}
+              <TableHead className="text-muted-foreground hidden xl:table-cell">{t('tableColumns.email')}</TableHead>
+              <TableHead className="text-muted-foreground hidden xl:table-cell">{t('tableColumns.company')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.tags')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.createdAt')}</TableHead>
               <TableHead className="text-muted-foreground w-12" />
@@ -589,7 +640,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={8 + detailFields.length} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="size-6 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">{t('loading')}</p>
@@ -598,7 +649,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={8 + detailFields.length} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
@@ -638,14 +689,24 @@ export default function ContactsPage() {
                   </TableCell>
                   <TableCell className="text-foreground font-medium">
                     {contact.name || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
+                    {contact.is_junk && (
+                      <span className="ml-2 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {t('junk')}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">
                     {contact.phone}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden md:table-cell text-sm">
+                  {detailFields.map((field) => (
+                    <TableCell key={field.id} className="text-muted-foreground hidden md:table-cell text-sm">
+                      {contact.details?.[field.id] || '-'}
+                    </TableCell>
+                  ))}
+                  <TableCell className="text-muted-foreground hidden xl:table-cell text-sm">
                     {contact.email || <span className="text-muted-foreground">-</span>}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
+                  <TableCell className="text-muted-foreground hidden xl:table-cell text-sm">
                     {contact.company || <span className="text-muted-foreground">-</span>}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">

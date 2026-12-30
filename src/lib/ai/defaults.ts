@@ -88,8 +88,10 @@ export function buildSystemPrompt(args: {
   /** The newest message is a photo or video without a caption, and the
    *  reply will open with `opening`. */
   media?: { kind: 'photo' | 'video'; opening: string; language: string } | null
+  /** How to save what the customer says about themselves, see `details.ts`. */
+  details?: string | null
 }): string {
-  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media, details } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -140,6 +142,7 @@ export function buildSystemPrompt(args: {
           `If they asked something just before the ${media.kind}, answer that first in one short sentence.`,
       )
     }
+    if (details) parts.push(details)
     if (earlier) {
       parts.push(
         `The chat up to and including the message that starts "${earlier.lastText.slice(0, 60)}" is old. It ended on ${formatIstDate(earlier.endedAt)} at ${formatIstTime(earlier.endedAt)}. ` +

@@ -41,7 +41,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "prospects": "Prospects",
+    "junk": "Junk"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -58,7 +60,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "prospects": "Prospects",
+    "junk": "Junk"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"
@@ -331,7 +335,12 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "WhatsApp® is not connected. Go to Settings to connect your account.",
-      "openConversationFailed": "Couldn't open the conversation. Refresh the inbox and try again."
+      "openConversationFailed": "Couldn't open the conversation. Refresh the inbox and try again.",
+      "junkFailed": "That didn't work. Please try again.",
+      "markedJunk": "Moved to Junk",
+      "unmarkedJunk": "Brought back from Junk",
+      "undo": "Undo",
+      "allProspects": "All prospects"
     },
     "conversationList": {
       "searchPlaceholder": "Search conversations...",
@@ -350,7 +359,9 @@
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
       "unknown": "Unknown",
-      "newMessage": "New message"
+      "newMessage": "New message",
+      "markJunk": "Mark as junk",
+      "notJunk": "Not junk"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -388,7 +399,9 @@
       "assigneeNoLongerMember": "That teammate is no longer a member of this account",
       "networkError": "network error",
       "documentFallback": "Document",
-      "you": "You"
+      "you": "You",
+      "markJunk": "Mark as junk",
+      "notJunk": "Not junk"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -608,7 +621,9 @@
       "toastBulkDeleted": "{count} contacts deleted",
       "filterByTag": "Filter by {name}",
       "removeTagFilter": "Remove {name} filter",
-      "selectContact": "Select {name}"
+      "selectContact": "Select {name}",
+      "showJunk": "Show junk",
+      "junk": "Junk"
     },
     "form": {
       "addTitle": "Add Contact",
@@ -786,6 +801,11 @@
       "toastRenameFailed": "Could not rename field.",
       "toastDeleteFailed": "Could not delete field.",
       "toastDeleted": "Deleted \"{name}\"."
+    },
+    "customerDetails": {
+      "title": "Customer details",
+      "name": "Name",
+      "saveFailed": "Couldn't save that. Please try again."
     }
   },
   "Pipelines": {
@@ -3086,5 +3106,26 @@
       "notConnected": "Connect Google Calendar in Settings > Calendar first.",
       "demoFailed": "The demo could not be saved to the calendar."
     }
+  },
+  "Prospects": {
+    "title": "Prospects",
+    "subtitle": "Everyone in your pipeline. Click a row to open the chat.",
+    "searchPlaceholder": "Search name, number, salon or city...",
+    "showClosed": "Show Won and Lost",
+    "loadFailed": "Prospects could not be loaded. Refresh the page to try again.",
+    "name": "Name",
+    "mobile": "Mobile",
+    "stage": "Stage",
+    "meeting": "Call or demo",
+    "call": "Call",
+    "demo": "Demo",
+    "lastMessage": "Last message",
+    "unread": "{count} unread",
+    "noChat": "No chat yet",
+    "unnamed": "Unnamed",
+    "humanNeeded": "Human needed",
+    "others": "Other prospects",
+    "empty": "No prospects yet. Customers appear here when they enter the pipeline.",
+    "noMatch": "No prospects match."
   }
 }

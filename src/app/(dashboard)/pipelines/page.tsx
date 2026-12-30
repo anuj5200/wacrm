@@ -105,18 +105,12 @@ export default function PipelinesPage() {
       const { data } = await supabase
         .from("deals")
         .select(
-          "*, contact:contacts(*, contact_tags(tags(name))), assignee:profiles!deals_assigned_to_fkey(*)",
+          "*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)",
         )
         .eq("pipeline_id", pipelineId)
         .order("created_at", { ascending: false });
-      // Tagging a contact "Junk" takes their lead off the board; removing
-      // the tag brings it back.
-      type Row = Deal & {
-        contact?: { contact_tags?: { tags: { name: string } | null }[] } | null;
-      };
-      return ((data ?? []) as Row[]).filter(
-        (d) => !d.contact?.contact_tags?.some((ct) => ct.tags?.name.toLowerCase() === "junk"),
-      ) as Deal[];
+      // Marking a customer as junk takes their lead off the board.
+      return ((data ?? []) as Deal[]).filter((d) => !d.contact?.is_junk);
     },
     [supabase],
   );

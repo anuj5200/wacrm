@@ -41,7 +41,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configurações",
-    "menuSignOut": "Sair"
+    "menuSignOut": "Sair",
+    "prospects": "Prospectos",
+    "junk": "Lixo"
   },
   "Header": {
     "dashboard": "Painel",
@@ -58,7 +60,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configurações",
-    "menuSignOut": "Sair"
+    "menuSignOut": "Sair",
+    "prospects": "Prospectos",
+    "junk": "Lixo"
   },
   "ModeToggle": {
     "switchMode": "Mudar para o modo {mode}"
@@ -331,7 +335,12 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "O WhatsApp® não está conectado. Vá em Configurações para conectar sua conta.",
-      "openConversationFailed": "Não foi possível abrir a conversa. Atualize a caixa de entrada e tente novamente."
+      "openConversationFailed": "Não foi possível abrir a conversa. Atualize a caixa de entrada e tente novamente.",
+      "junkFailed": "Não funcionou. Tente novamente.",
+      "markedJunk": "Movido para Lixo",
+      "unmarkedJunk": "Recuperado do Lixo",
+      "undo": "Desfazer",
+      "allProspects": "Todos os prospectos"
     },
     "conversationList": {
       "searchPlaceholder": "Buscar conversas...",
@@ -350,7 +359,9 @@
       "noConversations": "Nenhuma conversa encontrada",
       "noMessagesYet": "Nenhuma mensagem ainda",
       "unknown": "Desconhecido",
-      "newMessage": "Nova mensagem"
+      "newMessage": "Nova mensagem",
+      "markJunk": "Marcar como lixo",
+      "notJunk": "Não é lixo"
     },
     "messageThread": {
       "backToConversations": "Voltar às conversas",
@@ -388,7 +399,9 @@
       "assigneeNoLongerMember": "Esse colega não é mais membro desta conta",
       "networkError": "erro de rede",
       "documentFallback": "Documento",
-      "you": "Você"
+      "you": "Você",
+      "markJunk": "Marcar como lixo",
+      "notJunk": "Não é lixo"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -608,7 +621,9 @@
       "toastBulkDeleted": "{count, plural, =1 {# contato excluído} other {# contatos excluídos}}",
       "filterByTag": "Filtrar por {name}",
       "removeTagFilter": "Remover o filtro {name}",
-      "selectContact": "Selecionar {name}"
+      "selectContact": "Selecionar {name}",
+      "showJunk": "Mostrar lixo",
+      "junk": "Lixo"
     },
     "form": {
       "addTitle": "Adicionar contato",
@@ -786,6 +801,11 @@
       "toastRenameFailed": "Não foi possível renomear o campo.",
       "toastDeleteFailed": "Não foi possível excluir o campo.",
       "toastDeleted": "\"{name}\" excluído."
+    },
+    "customerDetails": {
+      "title": "Dados do cliente",
+      "name": "Nome",
+      "saveFailed": "Não foi possível salvar. Tente novamente."
     }
   },
   "Pipelines": {
@@ -3086,5 +3106,26 @@
       "notConnected": "Conecte primeiro o Google Calendar em Configurações > Calendário.",
       "demoFailed": "Não foi possível salvar a demo no calendário."
     }
+  },
+  "Prospects": {
+    "title": "Prospectos",
+    "subtitle": "Todos no seu funil. Clique em uma linha para abrir a conversa.",
+    "searchPlaceholder": "Buscar nome, número, salão ou cidade...",
+    "showClosed": "Mostrar ganhos e perdidos",
+    "loadFailed": "Não foi possível carregar os prospectos. Atualize a página.",
+    "name": "Nome",
+    "mobile": "Celular",
+    "stage": "Etapa",
+    "meeting": "Ligação ou demo",
+    "call": "Ligação",
+    "demo": "Demo",
+    "lastMessage": "Última mensagem",
+    "unread": "{count} não lidas",
+    "noChat": "Ainda sem conversa",
+    "unnamed": "Sem nome",
+    "humanNeeded": "Precisa de uma pessoa",
+    "others": "Outros prospectos",
+    "empty": "Ainda não há prospectos. Os clientes aparecem aqui quando entram no funil.",
+    "noMatch": "Nenhum prospecto corresponde."
   }
 }

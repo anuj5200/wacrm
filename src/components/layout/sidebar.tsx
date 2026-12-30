@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import {
+  Ban,
   Bell,
   Bot,
   Crown,
@@ -18,6 +19,7 @@ import {
   Radio,
   Settings,
   Shield,
+  Star,
   User,
   UserCog,
   Users,
@@ -92,6 +94,8 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/inbox", labelKey: "inbox", icon: MessageSquare },
+  { href: "/prospects", labelKey: "prospects", icon: Star },
+  { href: "/junk", labelKey: "junk", icon: Ban },
   { href: "/notifications", labelKey: "notifications", icon: Bell },
   { href: "/contacts", labelKey: "contacts", icon: Users },
   { href: "/pipelines", labelKey: "pipelines", icon: GitBranch },
@@ -117,7 +121,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const t = useTranslations("Sidebar");
   const pathname = usePathname();
   const { profile, profileLoading, account, accountRole, signOut } = useAuth();
-  const totalUnread = useTotalUnread();
+  const unread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
@@ -220,7 +224,10 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
 
               const showUnreadDot =
-                item.href === "/inbox" && totalUnread > 0 && !isActive;
+                item.href === "/inbox" && unread.inbox > 0 && !isActive;
+
+              const showProspectBadge =
+                item.href === "/prospects" && unread.prospect > 0;
 
               // Unlike the inbox dot, the notifications count stays visible
               // even while the page is active — it reflects unread state
@@ -253,11 +260,19 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                     )}
                     {showUnreadDot && (
                       <span
-                        aria-label={t("unreadConversations", { count: totalUnread })}
+                        aria-label={t("unreadConversations", { count: unread.inbox })}
                         className="relative flex h-2 w-2"
                       >
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
                         <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+                      </span>
+                    )}
+                    {showProspectBadge && (
+                      <span
+                        aria-label={t("unreadConversations", { count: unread.prospect })}
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+                      >
+                        {unread.prospect > 9 ? "9+" : unread.prospect}
                       </span>
                     )}
                     {showNotificationBadge && (
