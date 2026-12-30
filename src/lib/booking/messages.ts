@@ -1,8 +1,20 @@
-import { formatIstDate, formatIstTime, isOpenNow, nextOpening, type SlotProblem } from './hours'
+import {
+  addDays,
+  formatIstDate,
+  formatIstTime,
+  isAfterMidnight,
+  isOpenNow,
+  istDateKey,
+  nextOpening,
+  type SlotProblem,
+} from './hours'
 
 // Fixed customer lines. Dates, times and promises are written here rather
 // than by the model, so the customer is only told what really happened.
 // House style: 1-2 short lines, no emojis, no slang.
+
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F]/gu
+const EMOJI_ANY = /\p{Extended_Pictographic}/u
 
 export type Lang = 'en' | 'hi'
 
@@ -15,25 +27,47 @@ const ENGLISH = new Set(
   ('the is are am i you my me we our your it this that what how when where which can could do does ' +
     'have has want need please send tell for of in on at and with yes not would will').split(' '),
 )
+/** Enough on their own to show that two words, such as "More info", are English. */
+const ENGLISH_TOPIC = new Set(
+  ('more info information details detail about interested price pricing cost demo call want need ' +
+    'send tell help how what when where which who why').split(' '),
+)
+
+const ACK =
+  /^(?:(?:ok+|okay|okk?ay|k|done|sure|fine|great|good|nice|perfect|noted|yes|yeah|ya|haan?|ji|han|thanks?|thank you|thank u|thx|ty|dhanyavaad|dhanyawad|shukriya|theek hai|thik hai|theek|thik|sahi hai|accha|acha|achha|cool|alright|got it|sir|so much|very much)(?:[\s,.!]+|$))+$/i
+
+/** "Ok", "Thank you ji", "Theek hai", a thumbs up: nothing in it to answer. */
+export function isAck(text: string): boolean {
+  const plain = text.replace(EMOJI, ' ').replace(/\s+/g, ' ').trim()
+  return plain ? ACK.test(plain) : EMOJI_ANY.test(text)
+}
 
 /** What a click-to-WhatsApp ad types for the customer. It says nothing about
  *  their language. */
-const AD_PREFILL = /^\W*(hello|hi)?\W*can i get more info(rmation)? (on|about) this\W*$/i
+const AD_PREFILL = /^\W*hello\W*can i get more info on this\W*$/i
 
-/** Hinglish or Hindi script gets the Hinglish line; anything else English. */
-export function detectLang(customerTexts: string[]): Lang {
-  for (const raw of [...customerTexts].reverse()) {
-    // Our own marks, such as "[Photo, not visible to you]", are English.
-    const text = raw.replace(/\[[^\]]*\]/g, '')
+/**
+ * The language to answer in: that of the newest message that shows one.
+ * Names and short answers ("Ok", "Haan", "Vinita, Ram Salon") do not, so they
+ * never switch a chat. With nothing to go by, the ad's own text gets
+ * Hinglish, like the ad, and anything else English.
+ */
+export function detectLang(texts: string[]): Lang {
+  // Our own marks, such as "[Photo, not visible to you]", are English.
+  const plain = texts.map((t) => t.replace(/\[[^\]]*\]/g, '')).reverse()
+  const wordsOf = (t: string): string[] => t.toLowerCase().match(/[a-z]+/g) ?? []
+  for (const text of plain) {
     if (/[\u0900-\u097F]/.test(text)) return 'hi'
-    if (AD_PREFILL.test(text)) continue
-    const words = text.toLowerCase().match(/[a-z]+/g) ?? []
+    if (AD_PREFILL.test(text) || isAck(text)) continue
+    const words = wordsOf(text)
+    if (words.length < 2) continue
     if (words.some((w) => HINGLISH.has(w))) return 'hi'
-    // Names and short answers ("Ok", "Vinita, Ram Salon") say nothing
-    // about language, so look further back.
+    if (words.some((w) => ENGLISH_TOPIC.has(w))) return 'en'
     if (words.length >= 3 && words.some((w) => ENGLISH.has(w))) return 'en'
   }
-  return 'en'
+  return plain.some((t) => AD_PREFILL.test(t) || wordsOf(t).some((w) => HINGLISH.has(w)))
+    ? 'hi'
+    : 'en'
 }
 
 const when = (at: Date, lang: Lang) =>
@@ -123,6 +157,86 @@ export function bookedLine(start: Date, lang: Lang): string {
     : `Thank you, your 15-minute call is booked for ${when(start, lang)}. We will call you on this number.`
 }
 
+/** The answer to "Ok" or "Thank you" once the call is set. */
+export function talkThenLine(start: Date, lang: Lang): string {
+  return lang === 'hi'
+    ? `Thank you, ${when(start, lang)} par baat karte hain.`
+    : `Thank you, we will speak on ${when(start, lang)}.`
+}
+
+export const isTalkThenLine = (text: string) =>
+  /^Thank you, (we will speak on .+|.+ par baat karte hain)\.$/.test(flat(text))
+
+/** The question that offers call times. The date is always named, because
+ *  "kal" alone is misread around midnight. */
+export function offerLine(starts: Date[], lang: Lang, now: Date): string {
+  const [first, second] = starts
+  const today =
+    istDateKey(first) === istDateKey(now) && !isAfterMidnight(now)
+      ? lang === 'hi' ? 'Aaj, ' : 'today, '
+      : ''
+  const later =
+    second &&
+    (istDateKey(second) === istDateKey(first) ? formatIstTime(second) : when(second, lang))
+  if (lang === 'hi') return `${today}${when(first, lang)}${later ? ` ya ${later}` : ''} theek rahega?`
+  return `Would ${today}${when(first, lang)}${later ? ` or ${later}` : ''} suit you?`
+}
+
+const TIME = /\b\d{1,2}(?::\d{2})?\s*(?:baje|am|pm|a\.m|p\.m)\b/i
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*'
+const DATE = new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|${MONTH}\\s+\\d{1,2})\\b`, 'i')
+
+/** Adds the date to a "kal" or "today" the model put next to a time. */
+export function nameDates(text: string, now: Date): string {
+  if (!TIME.test(text) || DATE.test(text)) return text
+  return text
+    .replace(/\b(?:kal|tomorrow)\b/i, (w) => `${w} (${formatIstDate(addDays(now, 1))})`)
+    .replace(/\b(?:aaj|today)\b/i, (w) => `${w} (${formatIstDate(now)})`)
+}
+
+const TOMORROW = /\b(?:kal|tomorrow|tomorow|tommorow|tmrw|tmr)\b|कल/i
+const NAMES_A_DAY =
+  /\b(?:aaj|today|parso|mon|tue|wed|thu|fri|sat|sun)(?:s|r|rs|nes|ur)?(?:day)?\b|आज|परसों|\b\d{1,2}(?:st|nd|rd|th|\s*tarikh|\s*tareekh)\b/i
+
+const WHICH_DAY: Record<Lang, string> = {
+  en: 'Just to confirm the day: should we call on ',
+  hi: 'Bas din confirm kar dijiye: call ',
+}
+
+/** Asked when "kal" was said after midnight. */
+export function whichDayLine(start: Date, other: Date, lang: Lang): string {
+  const [a, b] = start < other ? [start, other] : [other, start]
+  return lang === 'hi'
+    ? `${WHICH_DAY.hi}${when(a, lang)} chahiye ya ${formatIstDate(b)} ko?`
+    : `${WHICH_DAY.en}${formatIstDate(a)} or ${formatIstDate(b)} at ${formatIstTime(b)}?`
+}
+
+/**
+ * True when the day rests on a customer's "kal" that nobody has put a date
+ * to: neither the customer, nor us just before or after it.
+ */
+export function restsOnKal(
+  messages: { role: string; content: string }[],
+  start: Date,
+): boolean {
+  const recent = messages.slice(-8)
+  if (recent.some((m) => m.role === 'assistant' && Object.values(WHICH_DAY).some((q) => m.content.startsWith(q)))) {
+    return false
+  }
+  const said = recent.findLastIndex((m) => m.role === 'user' && TOMORROW.test(m.content))
+  if (said < 0) return false
+  const day = formatIstDate(start)
+  const before = recent[said - 1]?.content ?? ''
+  if (TOMORROW.test(before) && before.includes(day)) return false
+  return !recent
+    .slice(said)
+    .some((m) =>
+      m.role === 'user'
+        ? NAMES_A_DAY.test(m.content) || DATE.test(m.content)
+        : m.content.includes(day),
+    )
+}
+
 const STOP_LINES: Record<Lang, string> = {
   en: 'Understood, we will not message you further. Thank you for letting us know.',
   hi: 'Theek hai, hum aapko aage message nahi karenge. Batane ke liye thank you.',
@@ -168,8 +282,6 @@ const NAME_LINES: Record<Lang, string> = {
 
 export const askNamesLine = (lang: Lang) => NAME_LINES[lang]
 export const isAskNamesLine = (text: string) => Object.values(NAME_LINES).includes(flat(text))
-
-const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F]/gu
 
 /**
  * Last check on model text: the prompt bans emojis and "Bhai", this makes
