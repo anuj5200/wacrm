@@ -4,14 +4,17 @@ import { aiContextMessageLimit } from './defaults'
 
 interface DbMessage {
   sender_type: 'customer' | 'agent' | 'bot'
+  content_type?: string
   content_text: string | null
+  created_at?: string
 }
 
 /**
  * Fetch the last N text messages of a conversation and map them to the
  * provider-neutral chat shape. Customer messages become `user`; agent
- * and bot messages become `assistant`. Non-text messages (media,
- * templates, interactive) are excluded — they carry no text to model.
+ * and bot messages become `assistant`. Photo and video captions are kept,
+ * marked so the model knows it cannot see the picture. Other non-text
+ * messages (templates, interactive) are excluded.
  *
  * Ordered oldest-first (chronological) so the transcript reads
  * naturally and the most recent customer message lands last.
@@ -21,11 +24,56 @@ export async function buildConversationContext(
   conversationId: string,
   limit: number = aiContextMessageLimit(),
 ): Promise<ChatMessage[]> {
+  return (await loadMessages(db, conversationId, limit)).map(toChatMessage)
+}
+
+/** Messages typed closer together than this count as one message. The bot
+ *  normally answers well within it. */
+const SAME_BURST_MS = 60_000
+
+/**
+ * The same history for the auto-reply bot, with customer messages that
+ * never got an answer (sent while the bot was off, or before a person
+ * switched it back on) taken out of the turn being answered.
+ *
+ * Providers merge consecutive customer messages into one turn. Left in,
+ * the request that caused a handoff was read as part of every later
+ * message, so the bot handed off again on a plain "Hi" each time it was
+ * switched back on.
+ */
+export async function buildAutoReplyContext(
+  db: SupabaseClient,
+  conversationId: string,
+): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+  const rows = await loadMessages(db, conversationId, aiContextMessageLimit())
+  let first = rows.length - 1
+  while (
+    first > 0 &&
+    rows[first - 1].sender_type === 'customer' &&
+    Date.parse(rows[first].created_at ?? '') -
+      Date.parse(rows[first - 1].created_at ?? '') <=
+      SAME_BURST_MS
+  ) {
+    first--
+  }
+  let old = first
+  while (old > 0 && rows[old - 1].sender_type === 'customer') old--
+  return {
+    messages: [...rows.slice(0, old), ...rows.slice(Math.max(first, 0))].map(toChatMessage),
+    unanswered: rows.slice(old, Math.max(first, 0)).map((m) => toChatMessage(m).content),
+  }
+}
+
+async function loadMessages(
+  db: SupabaseClient,
+  conversationId: string,
+  limit: number,
+): Promise<DbMessage[]> {
   const { data, error } = await db
     .from('messages')
-    .select('sender_type, content_text')
+    .select('sender_type, content_type, content_text, created_at')
     .eq('conversation_id', conversationId)
-    .eq('content_type', 'text')
+    .in('content_type', ['text', 'image', 'video'])
     .order('created_at', { ascending: false })
     .limit(limit)
 
@@ -33,9 +81,22 @@ export async function buildConversationContext(
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
   return rows
-    .filter((m) => m.content_text && m.content_text.trim())
-    .map((m) => ({
-      role: m.sender_type === 'customer' ? 'user' : 'assistant',
-      content: m.content_text!.trim(),
-    }))
+    .filter(
+      (m) =>
+        m.content_text &&
+        m.content_text.trim() &&
+        // The inbox placeholder for a message WhatsApp did not pass on. It
+        // reads as a system error to the model, which then hands off.
+        !m.content_text.startsWith('[Unsupported message type'),
+    )
+}
+
+function toChatMessage(m: DbMessage): ChatMessage {
+  const text = m.content_text!.trim()
+  const media =
+    m.content_type === 'image' ? 'Photo' : m.content_type === 'video' ? 'Video' : null
+  return {
+    role: m.sender_type === 'customer' ? 'user' : 'assistant',
+    content: media ? `[${media}, not visible to you] ${text}` : text,
+  }
 }

@@ -1,18 +1,41 @@
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
-import { buildConversationContext } from './context'
+import { buildAutoReplyContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
+import type { AiConfig, ChatMessage } from './types'
+import {
+  cleanTone,
+  detectLang,
+  handoffLine,
+  unreadableLine,
+  type HandoffReason,
+  type Lang,
+} from '@/lib/booking/messages'
 import {
   engineSendText,
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+
+/**
+ * What arrived. `text` is answered by the model. Media the model cannot
+ * read goes to a person with a short line to the customer. `unreadable`
+ * is a message WhatsApp did not pass on, which nobody can open, so the
+ * customer is asked to type it.
+ */
+export type InboundKind =
+  | 'text'
+  | 'voice'
+  | 'photo'
+  | 'video'
+  | 'document'
+  | 'unreadable'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -26,6 +49,8 @@ interface DispatchArgs {
    *  a typing indicator (which also marks it read) is shown while the
    *  reply is generated. Optional so older callers keep working. */
   inboundMessageId?: string
+  /** Defaults to `text`. */
+  inboundKind?: InboundKind
 }
 
 /**
@@ -40,8 +65,11 @@ interface DispatchArgs {
  *   - AI off / auto-reply disabled for the account
  *   - a human agent is assigned (they own the thread)
  *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
  *   - there's nothing to reply to
+ *
+ * Whenever the bot stops on a thread (the model asks for a human, the
+ * reply cap is reached, media it cannot read) the
+ * customer gets one short line and the chat goes to the handoff agent.
  *
  * The 24h WhatsApp session window is inherently open here — we're
  * reacting to a customer message that just landed — so no separate
@@ -56,6 +84,7 @@ export async function dispatchInboundToAiReply(
     contactId,
     configOwnerUserId,
     inboundMessageId,
+    inboundKind = 'text',
   } = args
 
   try {
@@ -89,11 +118,40 @@ export async function dispatchInboundToAiReply(
     if (convErr || !conv) return
     if (conv.assigned_agent_id) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
-    // Cheap early-out; the authoritative cap check is the atomic claim
-    // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
 
-    const messages = await buildConversationContext(db, conversationId)
+    const { messages, unanswered } = await buildAutoReplyContext(db, conversationId)
+    const lang = detectLang(
+      [
+        ...unanswered,
+        ...messages.filter((m) => m.role === 'user').map((m) => m.content),
+      ],
+    )
+    const thread: Thread = {
+      db,
+      config,
+      messages,
+      lang,
+      replyCount: conv.ai_reply_count ?? 0,
+      accountId,
+      conversationId,
+      contactId,
+      userId: configOwnerUserId,
+    }
+
+    // The authoritative cap check is the atomic claim below (this read
+    // can race a concurrent inbound).
+    if (thread.replyCount >= config.autoReplyMaxPerConversation) {
+      await handOff(thread, 'limit')
+      return
+    }
+    if (inboundKind === 'unreadable') {
+      if (await claimReplySlot(thread)) await say(thread, unreadableLine(lang))
+      return
+    }
+    if (inboundKind !== 'text') {
+      await handOff(thread, inboundKind)
+      return
+    }
     if (messages.length === 0) return
 
     // Account-wide throttle on the shared BYO key. The per-conversation
@@ -134,6 +192,7 @@ export async function dispatchInboundToAiReply(
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
+      unanswered,
     })
 
     const { text, handoff, usage } = await generateReply({
@@ -156,34 +215,6 @@ export async function dispatchInboundToAiReply(
       usage,
     })
 
-    if (handoff || !text) {
-      // The model can't (or shouldn't) answer — stop auto-replying on
-      // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled), (b) route the conversation to the
-      // configured handoff agent — null leaves it in the shared queue —
-      // and (c) leave a short internal note so whoever picks it up has
-      // context. Assigning fires the `on_conversation_assigned` trigger,
-      // which notifies the agent.
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-      await db
-        .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
-        .eq('id', conversationId)
-      // Only set the assignee when a target is configured AND the thread
-      // isn't already owned — never stomp an existing human assignment.
-      if (config.handoffAgentId) {
-        await db
-          .from('conversations')
-          .update({ assigned_agent_id: config.handoffAgentId })
-          .eq('id', conversationId)
-          .is('assigned_agent_id', null)
-      }
-      return
-    }
-
     if (
       inboundMessageId &&
       (await hasNewerInbound(db, conversationId, inboundMessageId))
@@ -191,39 +222,110 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    // Atomically claim a reply slot: the cap check + increment happen in
-    // one UPDATE, so concurrent inbounds can never overshoot the cap. If
-    // another inbound just took the last slot, `claimed` is false and we
-    // skip the send. (We consume a slot slightly before the send lands —
-    // fail-safe: under-reply rather than over-reply.)
-    const { data: claimed, error: claimErr } = await db.rpc(
-      'claim_ai_reply_slot',
-      {
-        conversation_id: conversationId,
-        max_replies: config.autoReplyMaxPerConversation,
-      },
-    )
-    if (claimErr) {
-      // A real error here (vs. losing the cap race) is almost always a
-      // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
-      // service role, or the migration not applied. Log it loudly: a
-      // silent return makes "auto-reply never fires" undiagnosable.
-      console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr)
+    if (handoff || !text) {
+      await handOff(thread, 'model')
       return
     }
-    if (claimed !== true) return
 
-    await engineSendText({
-      accountId,
-      userId: configOwnerUserId,
-      conversationId,
-      contactId,
-      text,
-      aiGenerated: true,
-    })
+    const reply = cleanTone(text)
+    if (!reply) {
+      await handOff(thread, 'model')
+      return
+    }
+    if (!(await claimReplySlot(thread))) return
+    await say(thread, reply)
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }
+}
+
+/** One conversation being answered, and how to reach the customer. */
+interface Thread {
+  db: ReturnType<typeof supabaseAdmin>
+  config: AiConfig
+  messages: ChatMessage[]
+  lang: Lang
+  replyCount: number
+  accountId: string
+  conversationId: string
+  contactId: string
+  userId: string
+}
+
+async function say(thread: Thread, text: string): Promise<void> {
+  const { accountId, userId, conversationId, contactId } = thread
+  await engineSendText({
+    accountId,
+    userId,
+    conversationId,
+    contactId,
+    text,
+    aiGenerated: true,
+  })
+}
+
+/**
+ * Atomically claim a reply slot: the cap check + increment happen in one
+ * UPDATE, so concurrent inbounds can never overshoot the cap. False means
+ * another inbound took the last slot or a person took the thread. (We
+ * consume a slot slightly before the send lands — fail-safe: under-reply
+ * rather than over-reply.)
+ */
+async function claimReplySlot(thread: Thread): Promise<boolean> {
+  const { data: claimed, error } = await thread.db.rpc('claim_ai_reply_slot', {
+    conversation_id: thread.conversationId,
+    max_replies: thread.config.autoReplyMaxPerConversation,
+  })
+  if (error) {
+    // A real error here (vs. losing the cap race) is almost always a
+    // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
+    // service role, or the migration not applied. Log it loudly: a
+    // silent return makes "auto-reply never fires" undiagnosable.
+    console.error('[ai auto-reply] claim_ai_reply_slot failed:', error)
+    return false
+  }
+  return claimed === true
+}
+
+/**
+ * Stop auto-replying on this thread and hand it to a person: pause the
+ * bot (sticky until re-enabled), leave a short internal note, route the
+ * chat to the configured handoff agent (null leaves it in the shared
+ * queue; assigning notifies them), and tell the customer in one line.
+ *
+ * The pause is conditional on the bot still being on, so of several
+ * messages arriving together only one sends the line.
+ */
+async function handOff(thread: Thread, reason: HandoffReason): Promise<void> {
+  const { db, config, conversationId } = thread
+  const { data: paused, error } = await db
+    .from('conversations')
+    .update({
+      ai_autoreply_disabled: true,
+      ai_handoff_summary: buildHandoffSummary({
+        messages: thread.messages,
+        replyCount: thread.replyCount,
+      }),
+    })
+    .eq('id', conversationId)
+    .eq('ai_autoreply_disabled', false)
+    .is('assigned_agent_id', null)
+    .select('id')
+  if (error) {
+    console.error('[ai auto-reply] handoff failed:', error)
+    return
+  }
+  if (!paused || paused.length === 0) return
+
+  // Never stomp an existing human assignment.
+  if (config.handoffAgentId) {
+    await db
+      .from('conversations')
+      .update({ assigned_agent_id: config.handoffAgentId })
+      .eq('id', conversationId)
+      .is('assigned_agent_id', null)
+  }
+  await say(thread, handoffLine(reason, thread.lang, new Date()))
 }
 
 async function hasNewerInbound(

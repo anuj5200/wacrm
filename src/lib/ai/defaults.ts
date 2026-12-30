@@ -1,4 +1,5 @@
 import type { AiProvider } from './types'
+import { describeClock } from '@/lib/booking/hours'
 
 // ============================================================
 // Tunables + prompt scaffold for the AI reply assistant.
@@ -55,8 +56,11 @@ export function buildSystemPrompt(args: {
   mode: 'draft' | 'auto_reply'
   /** Knowledge-base excerpts retrieved for the current question. */
   knowledge?: string[]
+  now?: Date
+  /** Older customer messages nobody answered in the chat. */
+  unanswered?: string[]
 }): string {
-  const { userPrompt, mode, knowledge } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [] } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -75,6 +79,29 @@ export function buildSystemPrompt(args: {
 
   if (userPrompt && userPrompt.trim()) {
     parts.push(`Business context and instructions:\n${userPrompt.trim()}`)
+  }
+
+  // After the account's own prompt, so these win where the two differ.
+  parts.push(
+    `${describeClock(now)} Use this for greetings, "today", "tomorrow" and any date. Never offer or accept a time that has passed.`,
+    'Tone: polite and professional, like a good front-desk person. Never address anyone as "Bhai", "Bhaiya" or "Bro". No slang (such as "kya haal hai") and no emojis, even if the customer uses them.',
+    'You can only send text in this chat. Never say you will send or share a link, calendar invite, video, photo, file or email, and never promise something you cannot do in this reply.',
+  )
+  if (mode === 'auto_reply') {
+    parts.push(
+      'You cannot book, confirm, move or cancel a call yourself. You may ask which day and time suits the customer, ' +
+        `but once they give a time, or ask to change or cancel a call, reply with exactly ${HANDOFF_SENTINEL}. Never say a call is booked or confirmed.`,
+    )
+    parts.push(
+      `Decide whether to hand off from the customer's newest message only. If this chat was handed to a person before, that is finished and you are answering again, so carry on normally.`,
+    )
+    if (unanswered.length > 0) {
+      parts.push(
+        'Earlier customer messages that got no reply in this chat; a person may have dealt with them. ' +
+          'Use them only as background and never hand off because of them:\n' +
+          unanswered.map((m) => `- ${m.slice(0, 300)}`).join('\n'),
+      )
+    }
   }
 
   if (knowledge && knowledge.length > 0) {

@@ -4,13 +4,15 @@ import type { AiConfig } from './types'
 // Shared, hoisted mock state so the module mocks can close over it.
 const h = vi.hoisted(() => ({
   loadAiConfig: vi.fn(),
-  buildConversationContext: vi.fn(),
+  buildAutoReplyContext: vi.fn(),
   retrieveKnowledge: vi.fn(),
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   state: {
+    /** False = another message already paused this thread. */
+    pauseWins: true as boolean,
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     claim: true as boolean,
@@ -22,7 +24,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
-vi.mock('./context', () => ({ buildConversationContext: h.buildConversationContext }))
+vi.mock('./context', () => ({ buildAutoReplyContext: h.buildAutoReplyContext }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('@/lib/flows/meta-send', () => ({
@@ -68,12 +70,17 @@ vi.mock('./admin-client', () => ({
           h.state.updatePayload = { ...h.state.updatePayload, ...payload }
           const record = { payload, isNull: [] as string[] }
           h.state.updates.push(record)
-          const result = Promise.resolve({ error: null })
-          const filter = Object.assign(result, {
+          const filter = Object.assign(Promise.resolve({ error: null }), {
+            eq: () => filter,
             is: (column: string) => {
               record.isNull.push(column)
-              return result
+              return filter
             },
+            select: () =>
+              Promise.resolve({
+                data: h.state.pauseWins ? [{ id: 'conv-1' }] : [],
+                error: null,
+              }),
           })
           return { eq: () => filter }
         },
@@ -119,13 +126,17 @@ beforeEach(() => {
     ai_reply_count: 0,
   }
   h.state.autoResponders = []
+  h.state.pauseWins = true
   h.state.claim = true
   h.state.updatePayload = null
   h.state.updates = []
   h.state.rpcCalls = []
   h.state.latestInbound = [{ message_id: 'wamid.inbound-1' }]
   h.loadAiConfig.mockResolvedValue(aiConfig())
-  h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
+  h.buildAutoReplyContext.mockResolvedValue({
+    messages: [{ role: 'user', content: 'hi' }],
+    unanswered: [],
+  })
   h.retrieveKnowledge.mockResolvedValue([])
   h.generateReply.mockResolvedValue({ text: 'Hello!', handoff: false })
   h.engineSendText.mockResolvedValue({ whatsapp_message_id: 'm1' })
@@ -229,18 +240,24 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('skips when the per-conversation cap is reached', async () => {
+  it('tells the customer once and hands off when the cap is reached', async () => {
+    h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'agent-7' }))
     h.state.conv = {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
       ai_reply_count: 3,
     }
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      assigned_agent_id: 'agent-7',
+    })
   })
 
   it('skips when there is nothing to reply to', async () => {
-    h.buildConversationContext.mockResolvedValue([])
+    h.buildAutoReplyContext.mockResolvedValue({ messages: [], unanswered: [] })
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
@@ -313,10 +330,11 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
-  it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
+  it('disables auto-reply, writes a summary, and tells the customer on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText.mock.calls[0][0].text).toMatch(/^Thank you/)
     expect(h.state.rpcCalls).toHaveLength(0)
     expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
     expect(h.state.updatePayload?.ai_handoff_summary).toContain(
@@ -343,8 +361,56 @@ describe('dispatchInboundToAiReply — handoff', () => {
     const pause = h.state.updates.find((u) => 'ai_autoreply_disabled' in u.payload)
     const assign = h.state.updates.find((u) => 'assigned_agent_id' in u.payload)
     expect(pause?.payload).not.toHaveProperty('assigned_agent_id')
-    expect(pause?.isNull).toEqual([])
+    expect(pause?.isNull).toEqual(['assigned_agent_id'])
     expect(assign?.payload).toEqual({ assigned_agent_id: 'agent-7' })
     expect(assign?.isNull).toEqual(['assigned_agent_id'])
+  })
+})
+
+describe('dispatchInboundToAiReply — messages the model cannot read', () => {
+  it.each([
+    ['voice', 'voice note'],
+    ['photo', 'photo'],
+    ['video', 'video'],
+    ['document', 'file'],
+  ] as const)('acknowledges a %s and hands off without the model', async (inboundKind, word) => {
+    // A first-ever message that is media has no text context at all.
+    h.buildAutoReplyContext.mockResolvedValue({ messages: [], unanswered: [] })
+    await dispatchInboundToAiReply({ ...ARGS, inboundKind })
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText.mock.calls[0][0].text).toContain(word)
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+  })
+
+  it('sends one line for an album: only the message that pauses speaks', async () => {
+    h.state.pauseWins = false
+    await dispatchInboundToAiReply({ ...ARGS, inboundKind: 'photo' })
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('asks the customer to type an unreadable message and stays on', async () => {
+    await dispatchInboundToAiReply({ ...ARGS, inboundKind: 'unreadable' })
+    expect(h.engineSendText.mock.calls[0][0].text).toContain('type it')
+    expect(h.state.updates).toHaveLength(0)
+  })
+
+  it('stays silent on media once a person owns the chat', async () => {
+    h.state.conv = { assigned_agent_id: 'a', ai_autoreply_disabled: false, ai_reply_count: 0 }
+    await dispatchInboundToAiReply({ ...ARGS, inboundKind: 'voice' })
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+})
+
+describe('dispatchInboundToAiReply — tone', () => {
+  it('removes emojis and "Bhai" the model used anyway', async () => {
+    h.generateReply.mockResolvedValue({
+      text: 'Bilkul bhai, demo ho jayega 👍 Aapka naam?',
+      handoff: false,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText.mock.calls[0][0].text).toBe(
+      'Bilkul, demo ho jayega Aapka naam?',
+    )
   })
 })
