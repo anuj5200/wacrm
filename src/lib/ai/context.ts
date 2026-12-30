@@ -6,15 +6,17 @@ interface DbMessage {
   sender_type: 'customer' | 'agent' | 'bot'
   content_type?: string
   content_text: string | null
+  media_type?: string | null
   created_at?: string
 }
 
 /**
  * Fetch the last N text messages of a conversation and map them to the
  * provider-neutral chat shape. Customer messages become `user`; agent
- * and bot messages become `assistant`. Photo and video captions are kept,
- * marked so the model knows it cannot see the picture, and so are shared
- * locations and button taps. Templates and other media are excluded.
+ * and bot messages become `assistant`. Photos and videos are kept with any
+ * caption, marked so the model knows it cannot see them, and so are
+ * stickers, shared locations and button taps. Templates and other media
+ * are excluded.
  *
  * Ordered oldest-first (chronological) so the transcript reads
  * naturally and the most recent customer message lands last.
@@ -31,6 +33,16 @@ export async function buildConversationContext(
  *  normally answers well within it. */
 const SAME_BURST_MS = 60_000
 
+/** A longer silence than this starts a new conversation. */
+const NEW_TALK_MS = 2 * 60 * 60_000
+
+/** Where an older conversation in the history ended. The model sees no
+ *  dates, so without this it reads an old "12 PM today" as today. */
+export interface EarlierTalk {
+  lastText: string
+  endedAt: Date
+}
+
 /**
  * The same history for the auto-reply bot, with customer messages that
  * never got an answer (sent while the bot was off, or before a person
@@ -44,7 +56,7 @@ const SAME_BURST_MS = 60_000
 export async function buildAutoReplyContext(
   db: SupabaseClient,
   conversationId: string,
-): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+): Promise<{ messages: ChatMessage[]; unanswered: string[]; earlier: EarlierTalk | null }> {
   const rows = await loadMessages(db, conversationId, aiContextMessageLimit())
   let first = rows.length - 1
   while (
@@ -58,8 +70,19 @@ export async function buildAutoReplyContext(
   }
   let old = first
   while (old > 0 && rows[old - 1].sender_type === 'customer') old--
+  const kept = [...rows.slice(0, old), ...rows.slice(Math.max(first, 0))]
+  const sentAt = (m: DbMessage) => Date.parse(m.created_at ?? '')
+  let start = kept.length - 1
+  while (start > 0 && !(sentAt(kept[start]) - sentAt(kept[start - 1]) > NEW_TALK_MS)) start--
   return {
-    messages: [...rows.slice(0, old), ...rows.slice(Math.max(first, 0))].map(toChatMessage),
+    messages: kept.map(toChatMessage),
+    earlier:
+      start > 0
+        ? {
+            lastText: toChatMessage(kept[start - 1]).content,
+            endedAt: new Date(sentAt(kept[start - 1])),
+          }
+        : null,
     unanswered: rows.slice(old, Math.max(first, 0)).map((m) => toChatMessage(m).content),
   }
 }
@@ -71,7 +94,7 @@ async function loadMessages(
 ): Promise<DbMessage[]> {
   const { data, error } = await db
     .from('messages')
-    .select('sender_type, content_type, content_text, created_at')
+    .select('sender_type, content_type, content_text, media_type, created_at')
     .eq('conversation_id', conversationId)
     .in('content_type', ['text', 'image', 'video', 'location', 'interactive'])
     .order('created_at', { ascending: false })
@@ -83,21 +106,23 @@ async function loadMessages(
   return rows
     .filter(
       (m) =>
-        m.content_text &&
-        m.content_text.trim() &&
+        (m.content_text?.trim() || m.content_type === 'image' || m.content_type === 'video') &&
         // The inbox placeholder for a message WhatsApp did not pass on. It
         // reads as a system error to the model, which then hands off.
-        !m.content_text.startsWith('[Unsupported message type'),
+        !m.content_text?.startsWith('[Unsupported message type'),
     )
 }
 
 function toChatMessage(m: DbMessage): ChatMessage {
-  const text = m.content_text!.trim()
+  const text = m.content_text?.trim() ?? ''
+  if (m.content_type === 'image' && m.media_type === 'image/webp' && !text) {
+    return { role: m.sender_type === 'customer' ? 'user' : 'assistant', content: '[Sticker]' }
+  }
   const media =
     m.content_type === 'image' ? 'Photo' : m.content_type === 'video' ? 'Video' : null
   if (m.content_type === 'location') return { role: 'user', content: `[Location] ${text}` }
   return {
     role: m.sender_type === 'customer' ? 'user' : 'assistant',
-    content: media ? `[${media}, not visible to you] ${text}` : text,
+    content: media ? `[${media}, not visible to you] ${text}`.trim() : text,
   }
 }

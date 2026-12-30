@@ -1,6 +1,6 @@
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
-import { buildAutoReplyContext } from './context'
+import { buildAutoReplyContext, type EarlierTalk } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
@@ -9,14 +9,19 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import type { AiConfig, ChatMessage } from './types'
 import { formatIstDate, formatIstTime, freeStarts, parseIst, slotProblem } from '@/lib/booking/hours'
+import { loadBookingConfig } from '@/lib/booking/config'
+import { bookCall } from '@/lib/booking/service'
 import {
   askNamesLine,
   askToTypeLine,
+  bookedLine,
   callSetLine,
+  cannotOpenLine,
   cleanTone,
   detectLang,
   followUpLine,
   isAskNamesLine,
+  isCannotOpenLine,
   isFollowUpLine,
   isStopLine,
   stopLine,
@@ -32,11 +37,11 @@ import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 
 /**
- * What arrived. `text` (including button taps and locations) and stickers
- * are answered by the model. The rest it cannot read, so the customer is
- * asked to type.
+ * What arrived. `text` (including captions, button taps and locations),
+ * stickers, photos and videos are answered by the model. The rest it cannot
+ * read, so the customer is asked to type.
  */
-export type InboundKind = 'text' | 'sticker' | UnreadKind
+export type InboundKind = 'text' | 'sticker' | 'photo' | 'video' | UnreadKind
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -109,7 +114,7 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    const { messages, unanswered } = await loadContext(db, conversationId)
+    const { messages, unanswered, earlier } = await loadContext(db, conversationId)
     const thread: Thread = {
       db,
       config,
@@ -132,11 +137,15 @@ export async function dispatchInboundToAiReply(
     }
     if (conv.assigned_agent_id) return // a human owns this thread
 
-    if (inboundKind !== 'text' && inboundKind !== 'sticker') {
+    if (inboundKind === 'voice' || inboundKind === 'document' || inboundKind === 'unreadable') {
       await askToType(thread, inboundKind)
       return
     }
-    if (inboundKind === 'sticker') messages.push({ role: 'user', content: '[Sticker]' })
+    const media =
+      inboundKind === 'photo' || inboundKind === 'video'
+        ? { kind: inboundKind, opening: cannotOpenLine(inboundKind, thread.lang) }
+        : null
+    if (media && (await answeredWithOtherMedia(db, conversationId, inboundMessageId))) return
     if (messages.length === 0) {
       await askToType(thread, 'unreadable')
       return
@@ -154,11 +163,12 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    const draft = await draftReply(thread, unanswered)
+    const draft = await draftReply(thread, unanswered, earlier, media)
 
     if (
       inboundMessageId &&
-      (await newerInboundWillBeAnswered(db, conversationId, inboundMessageId))
+      ((await newerInboundWillBeAnswered(db, conversationId, inboundMessageId)) ||
+        (media && (await answeredWithOtherMedia(db, conversationId, inboundMessageId))))
     ) {
       return
     }
@@ -171,8 +181,10 @@ export async function dispatchInboundToAiReply(
 
     // Anything else that looks like a marker is never for the customer.
     const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*\]\]/g, ''))
-    if (!text || draft?.alert) await alertTeam(thread)
-    await reply(thread, text || followUpLine(thread.lang, new Date()))
+    // A person can open the photo or video in the inbox.
+    if (!text || draft?.alert || media) await alertTeam(thread)
+    const answer = text || followUpLine(thread.lang, new Date())
+    await reply(thread, media && text ? `${media.opening} ${text}` : answer)
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }
@@ -222,12 +234,12 @@ async function reply(thread: Thread, text: string): Promise<void> {
 async function loadContext(
   db: Thread['db'],
   conversationId: string,
-): Promise<{ messages: ChatMessage[]; unanswered: string[] }> {
+): Promise<{ messages: ChatMessage[]; unanswered: string[]; earlier: EarlierTalk | null }> {
   try {
     return await buildAutoReplyContext(db, conversationId)
   } catch (err) {
     console.error('[ai auto-reply] history lookup failed:', err)
-    return { messages: [], unanswered: [] }
+    return { messages: [], unanswered: [], earlier: null }
   }
 }
 
@@ -238,6 +250,8 @@ const RETRY_WITHIN_MS = 15_000
 async function draftReply(
   thread: Thread,
   unanswered: string[],
+  earlier: EarlierTalk | null,
+  media: { kind: 'photo' | 'video'; opening: string } | null,
 ): Promise<{ text: string; alert: boolean } | null> {
   const { db, config, messages, accountId, conversationId } = thread
 
@@ -269,6 +283,11 @@ async function draftReply(
         mode: 'auto_reply',
         knowledge,
         unanswered,
+        earlier,
+        media: media && {
+          ...media,
+          language: thread.lang === 'hi' ? 'Hinglish (Hindi in English letters)' : 'English',
+        },
       })
       const { text, alert, usage } = await generateReply({
         config,
@@ -297,7 +316,7 @@ async function draftReply(
 
 /** Do what the model asked, and tell the customer what really happened. */
 async function runAction(thread: Thread, action: ChatAction): Promise<void> {
-  const { lang, messages } = thread
+  const { db, lang, messages, accountId, conversationId, contactId } = thread
   if (action.kind === 'stop') {
     await handOff(thread, stopLine(lang), 'Customer asked for no more messages.')
     return
@@ -306,25 +325,64 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
   const now = new Date()
   const start = parseIst(action.date, action.time)
   const problem = start ? slotProblem(start, now) : 'closed'
+  // Ask for the names once. A customer who will not share them still gets
+  // their call.
+  const asked = messages.some((m) => m.role === 'assistant' && isAskNamesLine(m.content))
+  if (start && !problem && (!action.name || !action.salon) && !asked) {
+    await reply(thread, askNamesLine(lang))
+    return
+  }
+
+  const { data: contact } = await db
+    .from('contacts')
+    .select('phone')
+    .eq('id', contactId)
+    .maybeSingle()
+  const phone = (contact?.phone as string | null | undefined) || null
+  const booking = await loadBookingConfig(db, accountId, phone)
+  const customerName = action.name || 'not given'
+  const salonName = action.salon || 'not given'
+  const details = (at: Date) =>
+    `${formatIstDate(at)} at ${formatIstTime(at)}. Name: ${customerName}. Salon: ${salonName}.`
+
+  if (start && booking) {
+    let result
+    try {
+      result = await bookCall(db, booking, {
+        accountId,
+        conversationId,
+        contactId,
+        contactPhone: phone,
+        customerName,
+        salonName,
+        lang,
+        start,
+        now,
+      })
+    } catch (err) {
+      console.error('[ai auto-reply] booking failed:', err)
+      await handOff(
+        thread,
+        followUpLine(lang, now),
+        `The calendar could not be reached, so nothing is booked. Customer wants ${details(start)}`,
+      )
+      return
+    }
+    if (result.kind === 'booked') {
+      await handOff(thread, bookedLine(start, lang), `Call booked on the calendar for ${details(start)}`)
+    } else if (result.kind === 'unavailable') {
+      await reply(thread, unavailableLine(result.problem, result.alternatives, lang))
+    }
+    return
+  }
+
   if (!start || problem) {
     const from = start && problem === 'closed' ? start : now
     const alternatives = problem === 'too_far' ? [] : freeStarts(from, now)
     await reply(thread, unavailableLine(problem ?? 'closed', alternatives, lang))
     return
   }
-  // Ask for the names once. A customer who will not share them still gets
-  // their call.
-  const asked = messages.some((m) => m.role === 'assistant' && isAskNamesLine(m.content))
-  if ((!action.name || !action.salon) && !asked) {
-    await reply(thread, askNamesLine(lang))
-    return
-  }
-  await handOff(
-    thread,
-    callSetLine(start, lang),
-    `Call set for ${formatIstDate(start)} at ${formatIstTime(start)}. ` +
-      `Name: ${action.name || 'not given'}. Salon: ${action.salon || 'not given'}.`,
-  )
+  await handOff(thread, callSetLine(start, lang), `Call set for ${details(start)}`)
 }
 
 /** Ask for text instead of a message the AI cannot read. The team is
@@ -332,7 +390,7 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
 async function askToType(thread: Thread, kind: UnreadKind): Promise<void> {
   if (await atReplyCap(thread)) return
   const line = askToTypeLine(kind, thread.lang)
-  // Several photos sent together get one answer.
+  // Several files sent together get one answer.
   const last = await lastOutbound(thread)
   if (last?.content_text === line && Date.now() - Date.parse(last.created_at) < 60_000) return
   if (kind !== 'unreadable') await alertTeam(thread)
@@ -455,7 +513,7 @@ async function alertTeam(thread: Thread): Promise<void> {
       conversation_id: conversationId,
       contact_id: contactId,
       title: ALERT_TITLE,
-      body: latestUserMessage(messages).slice(0, 160) || null,
+      body: latestUserMessage(messages).replace(', not visible to you]', ']').slice(0, 160) || null,
     })
     if (error) throw error
   } catch (err) {
@@ -518,8 +576,8 @@ async function automationReplied(
 }
 
 /** True when a newer message has arrived that the model will answer
- *  together with this one. A newer voice note does not count: it only gets
- *  a request to type. WhatsApp times are whole seconds, so for two messages
+ *  together with this one. A newer voice note or file does not count: it
+ *  only gets a request to type. WhatsApp times are whole seconds, so for two messages
  *  in the same second neither counts as newer: two replies are better than
  *  none. */
 async function newerInboundWillBeAnswered(
@@ -536,14 +594,65 @@ async function newerInboundWillBeAnswered(
     .limit(20)
   const own = data?.find((m) => m.message_id === inboundMessageId)
   if (error || !data || !own) return false
-  const { content_type, content_text, media_type, created_at } = data[0]
+  const { content_type, content_text, created_at } = data[0]
   if (created_at === own.created_at) return false
-  const sticker = content_type === 'image' && media_type === 'image/webp'
-  const readable =
-    !!content_text?.trim() &&
-    !content_text.startsWith('[Unsupported message type') &&
-    !['audio', 'document'].includes(content_type)
-  return sticker || readable
+  return (
+    ['image', 'video'].includes(content_type) ||
+    (!!content_text?.trim() &&
+      !content_text.startsWith('[Unsupported message type') &&
+      !['audio', 'document'].includes(content_type))
+  )
+}
+
+/**
+ * Photos and videos sent together get one answer. True for a photo or video
+ * without a caption when a later one will get it, or an earlier one just
+ * did and the customer has written nothing since.
+ *
+ * WhatsApp gives an album's items the same second, so the message id
+ * decides which of those is the later one.
+ */
+async function answeredWithOtherMedia(
+  db: Thread['db'],
+  conversationId: string,
+  inboundMessageId: string | undefined,
+): Promise<boolean> {
+  const { data, error } = await db
+    .from('messages')
+    .select('message_id, sender_type, content_type, content_text, media_type, created_at')
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: false })
+    .limit(30)
+  const own = data?.find((m) => m.message_id === inboundMessageId)
+  if (error || !data || !own) return false
+
+  const others = data.filter((m) => m !== own)
+  const isMedia = (m: (typeof data)[number]) =>
+    ['image', 'video'].includes(m.content_type) &&
+    m.media_type !== 'image/webp' &&
+    !m.content_text?.trim()
+  const fromCustomer = others.filter((m) => m.sender_type === 'customer')
+  if (
+    fromCustomer.some(
+      (m) =>
+        isMedia(m) &&
+        (m.created_at > own.created_at ||
+          (m.created_at === own.created_at && m.message_id > own.message_id)),
+    )
+  ) {
+    return true
+  }
+
+  // Read from the reply itself: WhatsApp's whole seconds cannot tell a photo
+  // sent just before our reply from one sent just after it.
+  const lastReply = others.find((m) => m.sender_type !== 'customer')
+  return (
+    !!lastReply &&
+    isCannotOpenLine(lastReply.content_text ?? '') &&
+    Date.parse(own.created_at) - Date.parse(lastReply.created_at) < 60_000 &&
+    fromCustomer.length > 0 &&
+    isMedia(fromCustomer[0])
+  )
 }
 
 /**

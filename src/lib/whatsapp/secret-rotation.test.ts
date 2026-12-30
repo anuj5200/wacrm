@@ -139,6 +139,7 @@ describe('planning', () => {
       'whatsapp_config:access_token,verify_token',
       'ai_configs:api_key,embeddings_api_key',
       'webhook_endpoints:secret',
+      'google_calendar_connections:client_secret,refresh_token',
     ])
   })
 

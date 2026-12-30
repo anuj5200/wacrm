@@ -2019,7 +2019,8 @@
       "deals": "Deals & currency",
       "inbox": "Inbox",
       "members": "Team members",
-      "api": "API keys"
+      "api": "API keys",
+      "calendar": "Calendar"
     },
     "groups": {
       "account": "Account",
@@ -2303,6 +2304,39 @@
       "textPlaceholder": "The message text to insert",
       "cancel": "Cancel",
       "save": "Save"
+    },
+    "calendar": {
+      "title": "Google Calendar",
+      "description": "When a customer agrees a call time on WhatsApp, the AI checks this calendar, adds the call and confirms it.",
+      "connection": "Connection",
+      "connectedTo": "Connected to {email}",
+      "notConnected": "Not connected",
+      "setupHint": "In Google Cloud, create an OAuth client of type \"Web application\" with this redirect address, then paste its ID and secret here. The secret is stored encrypted.",
+      "redirectUri": "Redirect address",
+      "copy": "Copy",
+      "copied": "Copied",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret",
+      "secretSaved": "Saved. Leave empty to keep it.",
+      "signIn": "Sign in with Google",
+      "reconnect": "Reconnect",
+      "opening": "Opening Google...",
+      "disconnect": "Disconnect",
+      "disconnected": "Calendar disconnected",
+      "signInHint": "Sign in as the person whose calendar should be used. Google will ask to see and change events on the calendars they own; calls are only added to their main calendar.",
+      "audience": "Who gets calls booked",
+      "liveLabel": "Book calls for all customers",
+      "liveHint": "While this is off, only the test numbers below get calls booked. Everyone else's call time goes to your team as before.",
+      "testPhones": "Test numbers",
+      "testPhonesHint": "With country code, separated by commas",
+      "save": "Save",
+      "saved": "Saved",
+      "failed": "Something went wrong. Please try again.",
+      "resultConnected": "Google Calendar connected",
+      "resultCancelled": "Sign-in was cancelled. Nothing changed.",
+      "resultPermissions": "Please tick both calendar permissions on Google's page and try again.",
+      "resultFailed": "Google sign-in did not work. Check the client ID, secret and redirect address, then try again.",
+      "adminOnly": "Only account admins can change the calendar."
     }
   },
   "SignupPage": {
@@ -3036,6 +3070,12 @@
       "submitFailed": "Failed to submit template.",
       "metaApiStatus": "Meta API error: {status}",
       "syncFailed": "Failed to sync templates"
+    },
+    "calendar": {
+      "failed": "Could not save or load the calendar settings.",
+      "clientIdInvalid": "That does not look like a Google client ID. It ends in .apps.googleusercontent.com.",
+      "secretRequired": "Please enter the client secret.",
+      "testPhoneInvalid": "Enter each test number with its country code, for example +919876543210."
     }
   }
 }
