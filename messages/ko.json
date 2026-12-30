@@ -2019,7 +2019,8 @@
       "deals": "딜 & 통화",
       "inbox": "인박스",
       "members": "팀원",
-      "api": "API 키"
+      "api": "API 키",
+      "calendar": "캘린더"
     },
     "groups": {
       "account": "계정",
@@ -2303,6 +2304,39 @@
       "textPlaceholder": "삽입할 메시지 텍스트",
       "cancel": "취소",
       "save": "저장"
+    },
+    "calendar": {
+      "title": "Google 캘린더",
+      "description": "고객이 WhatsApp에서 통화 시간을 정하면 AI가 이 캘린더를 확인하고 통화를 추가한 뒤 확정해 드립니다.",
+      "connection": "연결",
+      "connectedTo": "{email}에 연결됨",
+      "notConnected": "연결되지 않음",
+      "setupHint": "Google Cloud에서 이 리디렉션 주소로 \"웹 애플리케이션\" 유형의 OAuth 클라이언트를 만든 다음 ID와 보안 비밀을 여기에 붙여넣으세요. 보안 비밀은 암호화되어 저장됩니다.",
+      "redirectUri": "리디렉션 주소",
+      "copy": "복사",
+      "copied": "복사됨",
+      "clientId": "클라이언트 ID",
+      "clientSecret": "클라이언트 보안 비밀",
+      "secretSaved": "저장됨. 유지하려면 비워 두세요.",
+      "signIn": "Google로 로그인",
+      "reconnect": "다시 연결",
+      "opening": "Google 여는 중...",
+      "disconnect": "연결 해제",
+      "disconnected": "캘린더 연결이 해제되었습니다",
+      "signInHint": "사용할 캘린더의 소유자로 로그인하세요. Google은 소유한 캘린더의 일정을 보고 변경할 권한을 요청하며, 통화는 기본 캘린더에만 추가됩니다.",
+      "audience": "통화 예약 대상",
+      "liveLabel": "모든 고객의 통화 예약",
+      "liveHint": "꺼져 있는 동안에는 아래 테스트 번호만 통화가 예약됩니다. 다른 고객의 통화 시간은 기존처럼 팀에 전달됩니다.",
+      "testPhones": "테스트 번호",
+      "testPhonesHint": "국가 코드 포함, 쉼표로 구분",
+      "save": "저장",
+      "saved": "저장되었습니다",
+      "failed": "문제가 발생했습니다. 다시 시도해 주세요.",
+      "resultConnected": "Google 캘린더가 연결되었습니다",
+      "resultCancelled": "로그인이 취소되었습니다. 변경된 내용이 없습니다.",
+      "resultPermissions": "Google 페이지에서 캘린더 권한 두 개를 모두 선택한 후 다시 시도하세요.",
+      "resultFailed": "Google 로그인에 실패했습니다. 클라이언트 ID, 보안 비밀, 리디렉션 주소를 확인한 후 다시 시도하세요.",
+      "adminOnly": "계정 관리자만 캘린더를 변경할 수 있습니다."
     }
   },
   "SignupPage": {
@@ -3036,6 +3070,12 @@
       "submitFailed": "템플릿을 제출하지 못했습니다.",
       "metaApiStatus": "Meta API 오류: {status}",
       "syncFailed": "템플릿을 동기화하지 못했습니다"
+    },
+    "calendar": {
+      "failed": "캘린더 설정을 저장하거나 불러오지 못했습니다.",
+      "clientIdInvalid": "Google 클라이언트 ID가 아닌 것 같습니다. .apps.googleusercontent.com으로 끝나야 합니다.",
+      "secretRequired": "클라이언트 보안 비밀을 입력하세요.",
+      "testPhoneInvalid": "각 테스트 번호를 국가 코드와 함께 입력하세요. 예: +919876543210"
     }
   }
 }

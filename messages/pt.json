@@ -2019,7 +2019,8 @@
       "deals": "Negócios e moeda",
       "inbox": "Caixa de entrada",
       "members": "Membros da equipe",
-      "api": "Chaves de API"
+      "api": "Chaves de API",
+      "calendar": "Calendário"
     },
     "groups": {
       "account": "Conta",
@@ -2303,6 +2304,39 @@
       "textPlaceholder": "O texto da mensagem a inserir",
       "cancel": "Cancelar",
       "save": "Salvar"
+    },
+    "calendar": {
+      "title": "Google Agenda",
+      "description": "Quando um cliente combina um horário de ligação no WhatsApp, a IA verifica esta agenda, adiciona a ligação e a confirma.",
+      "connection": "Conexão",
+      "connectedTo": "Conectado a {email}",
+      "notConnected": "Não conectado",
+      "setupHint": "No Google Cloud, crie um cliente OAuth do tipo \"Aplicativo da Web\" com este endereço de redirecionamento e cole aqui o ID e a chave secreta. A chave é armazenada criptografada.",
+      "redirectUri": "Endereço de redirecionamento",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "clientId": "ID do cliente",
+      "clientSecret": "Chave secreta do cliente",
+      "secretSaved": "Salva. Deixe em branco para mantê-la.",
+      "signIn": "Entrar com o Google",
+      "reconnect": "Reconectar",
+      "opening": "Abrindo o Google...",
+      "disconnect": "Desconectar",
+      "disconnected": "Agenda desconectada",
+      "signInHint": "Entre como a pessoa cuja agenda será usada. O Google pedirá permissão para ver e alterar eventos nas agendas que pertencem a ela; as ligações só são adicionadas à agenda principal.",
+      "audience": "Para quem agendar ligações",
+      "liveLabel": "Agendar ligações para todos os clientes",
+      "liveHint": "Enquanto estiver desativado, só os números de teste abaixo têm ligações agendadas. O horário dos demais vai para sua equipe como antes.",
+      "testPhones": "Números de teste",
+      "testPhonesHint": "Com código do país, separados por vírgulas",
+      "save": "Salvar",
+      "saved": "Salvo",
+      "failed": "Algo deu errado. Tente novamente.",
+      "resultConnected": "Google Agenda conectada",
+      "resultCancelled": "O login foi cancelado. Nada mudou.",
+      "resultPermissions": "Marque as duas permissões de agenda na página do Google e tente novamente.",
+      "resultFailed": "O login com o Google não funcionou. Verifique o ID, a chave secreta e o endereço de redirecionamento e tente novamente.",
+      "adminOnly": "Somente administradores da conta podem alterar a agenda."
     }
   },
   "SignupPage": {
@@ -3036,6 +3070,12 @@
       "submitFailed": "Falha ao enviar o modelo.",
       "metaApiStatus": "Erro da API da Meta: {status}",
       "syncFailed": "Falha ao sincronizar os modelos"
+    },
+    "calendar": {
+      "failed": "Não foi possível salvar ou carregar as configurações da agenda.",
+      "clientIdInvalid": "Isso não parece um ID de cliente do Google. Ele termina em .apps.googleusercontent.com.",
+      "secretRequired": "Informe a chave secreta do cliente.",
+      "testPhoneInvalid": "Informe cada número de teste com o código do país, por exemplo +919876543210."
     }
   }
 }

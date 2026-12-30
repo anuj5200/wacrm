@@ -2019,7 +2019,8 @@
       "deals": "Negocios y moneda",
       "inbox": "Bandeja de entrada",
       "members": "Miembros del equipo",
-      "api": "Claves de API"
+      "api": "Claves de API",
+      "calendar": "Calendario"
     },
     "groups": {
       "account": "Cuenta",
@@ -2303,6 +2304,39 @@
       "textPlaceholder": "El texto del mensaje que se insertará",
       "cancel": "Cancelar",
       "save": "Guardar"
+    },
+    "calendar": {
+      "title": "Google Calendar",
+      "description": "Cuando un cliente acuerda una hora de llamada por WhatsApp, la IA revisa este calendario, añade la llamada y la confirma.",
+      "connection": "Conexión",
+      "connectedTo": "Conectado a {email}",
+      "notConnected": "Sin conectar",
+      "setupHint": "En Google Cloud, crea un cliente OAuth de tipo \"Aplicación web\" con esta dirección de redirección y pega aquí su ID y su secreto. El secreto se guarda cifrado.",
+      "redirectUri": "Dirección de redirección",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "clientId": "ID de cliente",
+      "clientSecret": "Secreto de cliente",
+      "secretSaved": "Guardado. Déjalo vacío para conservarlo.",
+      "signIn": "Iniciar sesión con Google",
+      "reconnect": "Volver a conectar",
+      "opening": "Abriendo Google...",
+      "disconnect": "Desconectar",
+      "disconnected": "Calendario desconectado",
+      "signInHint": "Inicia sesión como la persona cuyo calendario se usará. Google pedirá permiso para ver y modificar eventos en los calendarios que le pertenecen; las llamadas solo se añaden a su calendario principal.",
+      "audience": "A quién se le agendan llamadas",
+      "liveLabel": "Agendar llamadas para todos los clientes",
+      "liveHint": "Mientras esté desactivado, solo se agendan llamadas para los números de prueba. La hora acordada con los demás pasa a tu equipo como hasta ahora.",
+      "testPhones": "Números de prueba",
+      "testPhonesHint": "Con código de país, separados por comas",
+      "save": "Guardar",
+      "saved": "Guardado",
+      "failed": "Algo salió mal. Inténtalo de nuevo.",
+      "resultConnected": "Google Calendar conectado",
+      "resultCancelled": "Se canceló el inicio de sesión. No cambió nada.",
+      "resultPermissions": "Marca los dos permisos de calendario en la página de Google e inténtalo de nuevo.",
+      "resultFailed": "No funcionó el inicio de sesión con Google. Revisa el ID, el secreto y la dirección de redirección e inténtalo de nuevo.",
+      "adminOnly": "Solo los administradores de la cuenta pueden cambiar el calendario."
     }
   },
   "SignupPage": {
@@ -3036,6 +3070,12 @@
       "submitFailed": "Error al enviar la plantilla.",
       "metaApiStatus": "Error de la API de Meta: {status}",
       "syncFailed": "Error al sincronizar las plantillas"
+    },
+    "calendar": {
+      "failed": "No se pudo guardar o cargar la configuración del calendario.",
+      "clientIdInvalid": "No parece un ID de cliente de Google. Termina en .apps.googleusercontent.com.",
+      "secretRequired": "Introduce el secreto de cliente.",
+      "testPhoneInvalid": "Escribe cada número de prueba con su código de país, por ejemplo +919876543210."
     }
   }
 }

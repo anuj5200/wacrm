@@ -9,9 +9,12 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import type { AiConfig, ChatMessage } from './types'
 import { formatIstDate, formatIstTime, freeStarts, parseIst, slotProblem } from '@/lib/booking/hours'
+import { loadBookingConfig } from '@/lib/booking/config'
+import { bookCall } from '@/lib/booking/service'
 import {
   askNamesLine,
   askToTypeLine,
+  bookedLine,
   callSetLine,
   cleanTone,
   detectLang,
@@ -297,7 +300,7 @@ async function draftReply(
 
 /** Do what the model asked, and tell the customer what really happened. */
 async function runAction(thread: Thread, action: ChatAction): Promise<void> {
-  const { lang, messages } = thread
+  const { db, lang, messages, accountId, conversationId, contactId } = thread
   if (action.kind === 'stop') {
     await handOff(thread, stopLine(lang), 'Customer asked for no more messages.')
     return
@@ -306,25 +309,64 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
   const now = new Date()
   const start = parseIst(action.date, action.time)
   const problem = start ? slotProblem(start, now) : 'closed'
+  // Ask for the names once. A customer who will not share them still gets
+  // their call.
+  const asked = messages.some((m) => m.role === 'assistant' && isAskNamesLine(m.content))
+  if (start && !problem && (!action.name || !action.salon) && !asked) {
+    await reply(thread, askNamesLine(lang))
+    return
+  }
+
+  const { data: contact } = await db
+    .from('contacts')
+    .select('phone')
+    .eq('id', contactId)
+    .maybeSingle()
+  const phone = (contact?.phone as string | null | undefined) || null
+  const booking = await loadBookingConfig(db, accountId, phone)
+  const customerName = action.name || 'not given'
+  const salonName = action.salon || 'not given'
+  const details = (at: Date) =>
+    `${formatIstDate(at)} at ${formatIstTime(at)}. Name: ${customerName}. Salon: ${salonName}.`
+
+  if (start && booking) {
+    let result
+    try {
+      result = await bookCall(db, booking, {
+        accountId,
+        conversationId,
+        contactId,
+        contactPhone: phone,
+        customerName,
+        salonName,
+        lang,
+        start,
+        now,
+      })
+    } catch (err) {
+      console.error('[ai auto-reply] booking failed:', err)
+      await handOff(
+        thread,
+        followUpLine(lang, now),
+        `The calendar could not be reached, so nothing is booked. Customer wants ${details(start)}`,
+      )
+      return
+    }
+    if (result.kind === 'booked') {
+      await handOff(thread, bookedLine(start, lang), `Call booked on the calendar for ${details(start)}`)
+    } else if (result.kind === 'unavailable') {
+      await reply(thread, unavailableLine(result.problem, result.alternatives, lang))
+    }
+    return
+  }
+
   if (!start || problem) {
     const from = start && problem === 'closed' ? start : now
     const alternatives = problem === 'too_far' ? [] : freeStarts(from, now)
     await reply(thread, unavailableLine(problem ?? 'closed', alternatives, lang))
     return
   }
-  // Ask for the names once. A customer who will not share them still gets
-  // their call.
-  const asked = messages.some((m) => m.role === 'assistant' && isAskNamesLine(m.content))
-  if ((!action.name || !action.salon) && !asked) {
-    await reply(thread, askNamesLine(lang))
-    return
-  }
-  await handOff(
-    thread,
-    callSetLine(start, lang),
-    `Call set for ${formatIstDate(start)} at ${formatIstTime(start)}. ` +
-      `Name: ${action.name || 'not given'}. Salon: ${action.salon || 'not given'}.`,
-  )
+  await handOff(thread, callSetLine(start, lang), `Call set for ${details(start)}`)
 }
 
 /** Ask for text instead of a message the AI cannot read. The team is

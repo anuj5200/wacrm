@@ -75,6 +75,13 @@ export function callSetLine(start: Date, lang: Lang): string {
     : `Thank you, your 15-minute call is set for ${when(start, lang)}. We will call you on this number.`
 }
 
+/** Sent only once the call is on the calendar. */
+export function bookedLine(start: Date, lang: Lang): string {
+  return lang === 'hi'
+    ? `Thank you, aapki 15-minute call ${when(start, lang)} ke liye book ho gayi hai. Hum aapko isi number par call karenge.`
+    : `Thank you, your 15-minute call is booked for ${when(start, lang)}. We will call you on this number.`
+}
+
 const STOP_LINES: Record<Lang, string> = {
   en: 'Understood, we will not message you further. Thank you for letting us know.',
   hi: 'Theek hai, hum aapko aage message nahi karenge. Batane ke liye thank you.',
@@ -84,17 +91,19 @@ export const stopLine = (lang: Lang) => STOP_LINES[lang]
 export const isStopLine = (text: string) => Object.values(STOP_LINES).includes(text)
 
 export function unavailableLine(
-  problem: SlotProblem,
+  problem: SlotProblem | 'taken',
   alternatives: Date[],
   lang: Lang,
 ): string {
   const reasons = {
     en: {
+      taken: 'Sorry, that time is already booked.',
       past: 'Sorry, that time is too soon or has passed.',
       closed: 'We take calls Mon-Fri 11 AM-8 PM and Sat 11 AM-6 PM.',
       too_far: 'We can set calls up to 30 days ahead.',
     },
     hi: {
+      taken: 'Sorry, woh time already booked hai.',
       past: 'Sorry, woh time nikal chuka hai ya bahut paas hai.',
       closed: 'Hum calls Mon-Fri 11 AM-8 PM aur Sat 11 AM-6 PM lete hain.',
       too_far: 'Hum 30 din aage tak ki call set kar sakte hain.',

@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   engineSendText: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
+  loadBookingConfig: vi.fn(),
+  bookCall: vi.fn(),
   tables: {} as Record<string, Record<string, unknown>[]>,
   refuseClaims: false,
 }))
@@ -17,6 +19,8 @@ const h = vi.hoisted(() => ({
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
+vi.mock('@/lib/booking/config', () => ({ loadBookingConfig: h.loadBookingConfig }))
+vi.mock('@/lib/booking/service', () => ({ bookCall: h.bookCall }))
 vi.mock('./usage', () => ({ logAiUsage: vi.fn() }))
 vi.mock('@/lib/flows/meta-send', () => ({
   engineSendText: h.engineSendText,
@@ -77,6 +81,9 @@ import { dispatchInboundToAiReply, type InboundKind } from './auto-reply'
 // Thu 31 Dec 2026, 12:00 PM in India: open.
 const NOW = new Date('2026-12-31T06:30:00Z')
 let seq = 0
+// New for each test: the per-account rate limit is shared by the whole file.
+let accountId = ''
+let accounts = 0
 
 function add(sender_type: string, content_text: string | null, extra: Row = {}): Row {
   const row = {
@@ -113,7 +120,7 @@ async function receive(text: string | null, kind: InboundKind = 'text') {
 
 const dispatch = (row: Row, inboundKind: InboundKind = 'text') =>
   dispatchInboundToAiReply({
-    accountId: 'acct-1',
+    accountId,
     conversationId: 'conv-1',
     contactId: 'contact-1',
     configOwnerUserId: 'owner-1',
@@ -145,9 +152,11 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.clearAllMocks()
+  accountId = `acct-${++accounts}`
   h.refuseClaims = false
   h.tables = {
     automations: [],
+    contacts: [{ id: 'contact-1', phone: '919000000001' }],
     messages: [],
     notifications: [],
     conversations: [
@@ -162,6 +171,7 @@ beforeEach(() => {
   }
   h.loadAiConfig.mockResolvedValue(config())
   h.retrieveKnowledge.mockResolvedValue([])
+  h.loadBookingConfig.mockResolvedValue(null)
   says('Hello!')
   h.engineSendText.mockImplementation(async ({ text }) => {
     vi.advanceTimersByTime(1000)
@@ -294,6 +304,52 @@ describe('AI auto-reply: every message gets an answer', () => {
   })
 })
 
+describe('AI auto-reply: booking on the calendar', () => {
+  beforeEach(() => {
+    h.loadBookingConfig.mockResolvedValue({ calendarId: 'rm@example.com' })
+    says('[[CALL|2027-01-01|12:00|Vinita|Glow Salon]]')
+  })
+
+  it('confirms a booked call, then hands over', async () => {
+    h.bookCall.mockResolvedValue({ kind: 'booked' })
+    await receive('Tomorrow 12 is fine')
+    expect(h.loadBookingConfig).toHaveBeenCalledWith(expect.anything(), accountId, '919000000001')
+    expect(sent()).toEqual([
+      'Thank you, your 15-minute call is booked for Fri, 1 Jan at 12:00 PM. We will call you on this number.',
+    ])
+    expect(conv()).toMatchObject({ ai_autoreply_disabled: true, assigned_agent_id: 'anuj' })
+    expect(conv().ai_handoff_summary).toContain('Call booked on the calendar for Fri, 1 Jan')
+  })
+
+  it('offers other times when the slot is taken, and stays on', async () => {
+    h.bookCall.mockResolvedValue({
+      kind: 'unavailable',
+      problem: 'taken',
+      alternatives: [new Date('2027-01-01T07:00:00Z')],
+    })
+    await receive('Tomorrow 12 is fine')
+    expect(sent()).toEqual([
+      'Sorry, that time is already booked. Would Fri, 1 Jan at 12:30 PM work for you?',
+    ])
+    expect(conv().ai_autoreply_disabled).toBe(false)
+  })
+
+  it('never says booked when the calendar fails, and passes the time on', async () => {
+    h.bookCall.mockRejectedValue(new Error('Google 503'))
+    await receive('Tomorrow 12 is fine')
+    expect(sent()).toEqual(['Thank you for your message. We will check and reply here shortly.'])
+    expect(conv()).toMatchObject({ ai_autoreply_disabled: true, assigned_agent_id: 'anuj' })
+    expect(conv().ai_handoff_summary).toContain('nothing is booked. Customer wants Fri, 1 Jan at 12:00 PM')
+  })
+
+  it('asks for missing names before touching the calendar', async () => {
+    says('[[CALL|2027-01-01|12:00||]]')
+    await receive('Tomorrow 12 is fine')
+    expect(sent()[0]).toContain('may I know your name')
+    expect(h.bookCall).not.toHaveBeenCalled()
+  })
+})
+
 describe('AI auto-reply: handing over', () => {
   it('confirms an agreed call time, then hands over with the details', async () => {
     says('[[CALL|2027-01-01|12:00|Vinita|Glow Salon]]')
@@ -387,7 +443,7 @@ describe('AI auto-reply: when it must not speak', () => {
   })
 
   it('stands down for an automation that answered, not one that is waiting', async () => {
-    h.tables.automations = [{ id: 'a', account_id: 'acct-1', is_active: true, trigger_type: 'new_message_received' }]
+    h.tables.automations = [{ id: 'a', account_id: accountId, is_active: true, trigger_type: 'new_message_received' }]
     await receive('hi')
     expect(sent()).toHaveLength(1)
     vi.advanceTimersByTime(90_000)

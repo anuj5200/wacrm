@@ -22,7 +22,14 @@ Please install this update soon.
 > stop until the new version is up. Make a database backup before you
 > start.
 
+> **Migration required for calendar booking:** apply
+> `supabase/migrations/075_calendar_booking.sql`. Until it is applied, agreed
+> call times go to the team as before.
+
 ### What you may notice
+
+- **Calls can be booked on Google Calendar.** Connect a calendar under
+  Settings > Calendar. See `docs/calendar-booking.md`.
 
 - **072 can stop with a message.** It does so when a conversation points
   to a contact of another account. Nothing is changed in that case. The
