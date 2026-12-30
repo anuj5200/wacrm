@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   bookCall: vi.fn(),
   tables: {} as Record<string, Record<string, unknown>[]>,
   refuseClaims: false,
+  leads: [] as Record<string, unknown>[],
 }))
 
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
@@ -62,7 +63,11 @@ vi.mock('./admin-client', () => {
   return {
     supabaseAdmin: () => ({
       from: (table: string) => new Query(table),
-      rpc: async (_: string, args: { max_replies: number }) => {
+      rpc: async (name: string, args: { max_replies: number }) => {
+        if (name === 'record_ai_lead') {
+          h.leads.push(args as unknown as Row)
+          return { data: 'created', error: null }
+        }
         const c = h.tables.conversations[0]
         const ok =
           !h.refuseClaims &&
@@ -172,6 +177,7 @@ beforeEach(() => {
   h.loadAiConfig.mockResolvedValue(config())
   h.retrieveKnowledge.mockResolvedValue([])
   h.loadBookingConfig.mockResolvedValue(null)
+  h.leads = []
   says('Hello!')
   h.engineSendText.mockImplementation(async ({ text }) => {
     vi.advanceTimersByTime(1000)
@@ -499,6 +505,48 @@ describe('AI auto-reply: handing over', () => {
     add('agent', 'Hi, Anuj here')
     await receive('Thanks')
     expect(sent()).toHaveLength(0)
+  })
+})
+
+describe('AI auto-reply: pipeline leads', () => {
+  const CALL = '[[CALL|2027-01-01|12:00|Vinita|Glow Salon]]'
+
+  it('a call on the calendar is a new lead, named after the salon', async () => {
+    h.loadBookingConfig.mockResolvedValue({ calendarId: 'rm@example.com' })
+    h.bookCall.mockResolvedValue({ kind: 'booked' })
+    says(CALL)
+    await receive('Tomorrow 12 is fine')
+    expect(h.leads).toEqual([
+      expect.objectContaining({
+        p_contact_id: 'contact-1',
+        p_assigned_user_id: 'anuj',
+        p_role: 'new_lead',
+        p_title: 'Glow Salon',
+        p_note: expect.stringContaining('Call booked on the calendar for Fri, 1 Jan at 12:00 PM'),
+      }),
+    ])
+  })
+
+  it.each([
+    ['an agreed call is not on the calendar', () => says(CALL), 'Not on the calendar yet'],
+    ['the customer wants a person', () => says('The team has been informed.', true), 'Needs a person: "hello"'],
+    ['the AI has no answer', () => says(''), 'The AI could not answer: "hello"'],
+    ['the limit is reached', () => { conv().ai_reply_count = 20 }, 'Reply limit reached.'],
+  ])('needs a human when %s', async (_, setup, reason) => {
+    setup()
+    await receive('hello')
+    expect(h.leads).toHaveLength(1)
+    expect(h.leads[0]).toMatchObject({ p_role: 'human_needed', p_note: expect.stringContaining(reason) })
+  })
+
+  it.each([
+    ['a chat the AI is handling', () => says('Which salon?')],
+    ['a customer who wants no more messages', () => says('[[STOP]]')],
+  ])('leaves out %s', async (_, setup) => {
+    setup()
+    await receive('hello')
+    expect(sent()).toHaveLength(1)
+    expect(h.leads).toEqual([])
   })
 })
 

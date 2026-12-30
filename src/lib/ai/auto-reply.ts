@@ -5,6 +5,7 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt, parseChatAction, type ChatAction } from './defaults'
 import { buildHandoffSummary } from './handoff'
+import { recordLead, type Lead } from './leads'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import type { AiConfig, ChatMessage } from './types'
@@ -183,6 +184,13 @@ export async function dispatchInboundToAiReply(
     const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*\]\]/g, ''))
     // A person can open the photo or video in the inbox.
     if (!text || draft?.alert || media) await alertTeam(thread)
+    if (!text || draft?.alert) {
+      const asked = latestUserMessage(messages).replace(/\s+/g, ' ').slice(0, 160)
+      await addLead(thread, {
+        role: 'human_needed',
+        reason: text ? `Needs a person: "${asked}"` : `The AI could not answer: "${asked}"`,
+      })
+    }
     const answer = text || followUpLine(thread.lang, new Date())
     await reply(thread, media && text ? `${media.opening} ${text}` : answer)
   } catch (err) {
@@ -318,7 +326,7 @@ async function draftReply(
 async function runAction(thread: Thread, action: ChatAction): Promise<void> {
   const { db, lang, messages, accountId, conversationId, contactId } = thread
   if (action.kind === 'stop') {
-    await handOff(thread, stopLine(lang), 'Customer asked for no more messages.')
+    await handOff(thread, stopLine(lang), 'Customer asked for no more messages.', null)
     return
   }
 
@@ -344,6 +352,7 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
   const salonName = action.salon || 'not given'
   const details = (at: Date) =>
     `${formatIstDate(at)} at ${formatIstTime(at)}. Name: ${customerName}. Salon: ${salonName}.`
+  const title = action.salon || action.name || undefined
 
   if (start && booking) {
     let result
@@ -365,11 +374,17 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
         thread,
         followUpLine(lang, now),
         `The calendar could not be reached, so nothing is booked. Customer wants ${details(start)}`,
+        { role: 'human_needed', title },
       )
       return
     }
     if (result.kind === 'booked') {
-      await handOff(thread, bookedLine(start, lang), `Call booked on the calendar for ${details(start)}`)
+      await handOff(
+        thread,
+        bookedLine(start, lang),
+        `Call booked on the calendar for ${details(start)}`,
+        { role: 'new_lead', title },
+      )
     } else if (result.kind === 'unavailable') {
       await reply(thread, unavailableLine(result.problem, result.alternatives, lang))
     }
@@ -382,7 +397,13 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
     await reply(thread, unavailableLine(problem ?? 'closed', alternatives, lang))
     return
   }
-  await handOff(thread, callSetLine(start, lang), `Call set for ${details(start)}`)
+  await handOff(
+    thread,
+    callSetLine(start, lang),
+    `Call set for ${details(start)}`,
+    { role: 'human_needed', title },
+    `Not on the calendar yet. Call set for ${details(start)}`,
+  )
 }
 
 /** Ask for text instead of a message the AI cannot read. The team is
@@ -404,7 +425,9 @@ async function atReplyCap(thread: Thread): Promise<boolean> {
 }
 
 async function capReached(thread: Thread): Promise<void> {
-  await handOff(thread, followUpLine(thread.lang, new Date()), 'Reply limit reached.')
+  await handOff(thread, followUpLine(thread.lang, new Date()), 'Reply limit reached.', {
+    role: 'human_needed',
+  })
 }
 
 /**
@@ -438,8 +461,17 @@ async function claimReplySlot(thread: Thread): Promise<boolean> {
  *
  * The pause is conditional on the bot still being on, so of several
  * messages arriving together only one sends the line.
+ *
+ * `lead` is where the customer goes in the sales pipeline, with the note as
+ * the reason unless one is given; null keeps them out of it.
  */
-async function handOff(thread: Thread, line: string, note: string): Promise<void> {
+async function handOff(
+  thread: Thread,
+  line: string,
+  note: string,
+  lead: Omit<Lead, 'reason'> | null,
+  reason = note,
+): Promise<void> {
   const { db, config, conversationId } = thread
   const { data: paused, error } = await db
     .from('conversations')
@@ -470,8 +502,21 @@ async function handOff(thread: Thread, line: string, note: string): Promise<void
   } else {
     await alertTeam(thread)
   }
+  if (lead) await addLead(thread, { ...lead, reason })
   await say(thread, line)
 }
+
+const addLead = (thread: Thread, lead: Lead) =>
+  recordLead(
+    thread.db,
+    {
+      accountId: thread.accountId,
+      contactId: thread.contactId,
+      userId: thread.userId,
+      assignTo: thread.config.handoffAgentId,
+    },
+    lead,
+  )
 
 /**
  * The customer wrote after the AI handed the chat over. Alert the team

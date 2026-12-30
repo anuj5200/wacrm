@@ -8,6 +8,7 @@ const MINUTE_MS = 60_000
 const DAY_MS = 24 * 60 * MINUTE_MS
 
 export const CALL_MINUTES = 15
+export const DEMO_MINUTES = 45
 export const MAX_DAYS_AHEAD = 30
 const MIN_NOTICE_MS = 15 * MINUTE_MS
 
@@ -64,6 +65,12 @@ export function formatIstTime(at: Date): string {
   const f = istFields(at)
   const h = f.getUTCHours()
   return `${h % 12 || 12}:${pad(f.getUTCMinutes())} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** `2026-12-31T15:00` in India, the value of a datetime-local field. */
+export function istInputValue(at: Date): string {
+  const f = istFields(at)
+  return `${istDateKey(at)}T${pad(f.getUTCHours())}:${pad(f.getUTCMinutes())}`
 }
 
 /** Parse `2026-12-31` + `12:00` as India time; null if not a real date/time. */

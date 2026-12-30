@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createEvent, deleteEvent, getBusy } from './google-calendar'
+import { createEvent, deleteEvent, getBusy, getEventStart } from './google-calendar'
 import { clearTokenCache, consentUrl, exchangeCode } from './google-oauth'
 import { redirectUriFor } from './oauth-state'
 
@@ -69,4 +69,13 @@ it('accepts only the state this browser was given', () => {
   expect(redirectUriFor('abc|https://crm/cb', 'abd')).toBeNull()
   expect(redirectUriFor(undefined, 'abc')).toBeNull()
   expect(redirectUriFor('abc|https://crm/cb', null)).toBeNull()
+})
+
+it('reads when a call is now, and reports a deleted one as gone', async () => {
+  reply = { status: 200, body: { start: { dateTime: '2027-01-04T12:00:00+05:30' } } }
+  await expect(getEventStart(config, 'a')).resolves.toEqual(slot.start)
+  reply = { status: 200, body: { status: 'cancelled' } }
+  await expect(getEventStart(config, 'a')).resolves.toBeNull()
+  reply = { status: 503 }
+  await expect(getEventStart(config, 'a')).rejects.toThrow('503')
 })

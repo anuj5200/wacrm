@@ -816,7 +816,8 @@
         "proposalSent": "제안서 발송",
         "negotiation": "협상",
         "won": "성사"
-      }
+      },
+      "toastSetDemoTime": "캘린더에 추가할 데모 시간을 설정하세요."
     },
     "board": {
       "dropDealHere": "여기에 딜을 놓으세요",
@@ -825,7 +826,8 @@
     "card": {
       "noContact": "연락처 없음",
       "won": "성사",
-      "lost": "실패"
+      "lost": "실패",
+      "demo": "데모: {time}"
     },
     "form": {
       "editDeal": "딜 수정",
@@ -868,7 +870,10 @@
       "toastMarkedLost": "실패로 표시했습니다",
       "toastReopened": "딜이 재개되었습니다",
       "toastFailedDelete": "딜을 삭제하지 못했습니다",
-      "toastDeleted": "딜이 삭제되었습니다"
+      "toastDeleted": "딜이 삭제되었습니다",
+      "demoTime": "데모 시간 (45분)",
+      "demoTimeHint": "인도 시간 기준입니다. 저장하면 데모가 Google Calendar에 추가되고 리드가 데모 단계로 이동합니다.",
+      "toastFailedDemo": "데모를 캘린더에 저장하지 못했습니다."
     },
     "settings": {
       "managePipeline": "파이프라인 관리",
@@ -3075,7 +3080,11 @@
       "failed": "캘린더 설정을 저장하거나 불러오지 못했습니다.",
       "clientIdInvalid": "Google 클라이언트 ID가 아닌 것 같습니다. .apps.googleusercontent.com으로 끝나야 합니다.",
       "secretRequired": "클라이언트 보안 비밀을 입력하세요.",
-      "testPhoneInvalid": "각 테스트 번호를 국가 코드와 함께 입력하세요. 예: +919876543210"
+      "testPhoneInvalid": "각 테스트 번호를 국가 코드와 함께 입력하세요. 예: +919876543210",
+      "demoPast": "미래의 데모 시간을 선택하세요.",
+      "demoBusy": "해당 시간에 이미 일정이 있습니다. 다른 시간을 선택하세요.",
+      "notConnected": "먼저 설정 > 캘린더에서 Google Calendar를 연결하세요.",
+      "demoFailed": "데모를 캘린더에 저장하지 못했습니다."
     }
   }
 }

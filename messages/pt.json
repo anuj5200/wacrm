@@ -816,7 +816,8 @@
         "proposalSent": "Proposta enviada",
         "negotiation": "Negociação",
         "won": "Ganho"
-      }
+      },
+      "toastSetDemoTime": "Defina o horário da demo para adicioná-la ao calendário."
     },
     "board": {
       "dropDealHere": "Solte um negócio aqui",
@@ -825,7 +826,8 @@
     "card": {
       "noContact": "Sem contato",
       "won": "Ganho",
-      "lost": "Perdido"
+      "lost": "Perdido",
+      "demo": "Demo: {time}"
     },
     "form": {
       "editDeal": "Editar negócio",
@@ -868,7 +870,10 @@
       "toastMarkedLost": "Marcado como perdido",
       "toastReopened": "Negócio reaberto",
       "toastFailedDelete": "Falha ao excluir o negócio",
-      "toastDeleted": "Negócio excluído"
+      "toastDeleted": "Negócio excluído",
+      "demoTime": "Horário da demo (45 minutos)",
+      "demoTimeHint": "Horário da Índia. Ao salvar, a demo é adicionada ao Google Calendar e o lead vai para a etapa de demo.",
+      "toastFailedDemo": "Não foi possível salvar a demo no calendário."
     },
     "settings": {
       "managePipeline": "Gerenciar pipeline",
@@ -3075,7 +3080,11 @@
       "failed": "Não foi possível salvar ou carregar as configurações da agenda.",
       "clientIdInvalid": "Isso não parece um ID de cliente do Google. Ele termina em .apps.googleusercontent.com.",
       "secretRequired": "Informe a chave secreta do cliente.",
-      "testPhoneInvalid": "Informe cada número de teste com o código do país, por exemplo +919876543210."
+      "testPhoneInvalid": "Informe cada número de teste com o código do país, por exemplo +919876543210.",
+      "demoPast": "Escolha um horário futuro para a demo.",
+      "demoBusy": "O calendário já está ocupado nesse horário. Escolha outro horário.",
+      "notConnected": "Conecte primeiro o Google Calendar em Configurações > Calendário.",
+      "demoFailed": "Não foi possível salvar a demo no calendário."
     }
   }
 }
