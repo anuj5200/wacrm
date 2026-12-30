@@ -12,7 +12,7 @@ hands the chat to the team.
   is told the team will reply, and the chat goes to the team with the time
   they asked for.
 - With no calendar connected, the agreed time only goes to the team.
-- **Reminder:** the approved `demo_reminder` template goes out 1 hour before.
+- **Reminder:** the approved `call_reminder` template goes out 1 hour before.
   The calendar is checked first, so a deleted call gets none and a call moved
   later is reminded at its new time. A call moved to an *earlier* time in the
   calendar can miss its reminder. There is none for calls booked less than 75
@@ -34,7 +34,7 @@ hands the chat to the team.
 
 ## Turn on reminders
 
-1. Get a Utility template named `demo_reminder` approved, with `{{1}}` for the
+1. Get a Utility template named `call_reminder` approved, with `{{1}}` for the
    name and `{{2}}` for the call time.
 2. Enable `pg_cron` and `pg_net` in Supabase, then run this with your own
    address. The database creates and keeps the secret itself.

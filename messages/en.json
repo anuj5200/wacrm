@@ -816,7 +816,8 @@
         "proposalSent": "Proposal Sent",
         "negotiation": "Negotiation",
         "won": "Won"
-      }
+      },
+      "toastSetDemoTime": "Set the demo time to add it to the calendar."
     },
     "board": {
       "dropDealHere": "Drop a deal here",
@@ -825,7 +826,8 @@
     "card": {
       "noContact": "No contact",
       "won": "Won",
-      "lost": "Lost"
+      "lost": "Lost",
+      "demo": "Demo: {time}"
     },
     "form": {
       "editDeal": "Edit Deal",
@@ -868,7 +870,10 @@
       "toastMarkedLost": "Marked as lost",
       "toastReopened": "Deal reopened",
       "toastFailedDelete": "Failed to delete deal",
-      "toastDeleted": "Deal deleted"
+      "toastDeleted": "Deal deleted",
+      "demoTime": "Demo time (45 minutes)",
+      "demoTimeHint": "India time. Saving adds the demo to Google Calendar and moves the lead to the demo stage.",
+      "toastFailedDemo": "The demo could not be saved to the calendar."
     },
     "settings": {
       "managePipeline": "Manage Pipeline",
@@ -3075,7 +3080,11 @@
       "failed": "Could not save or load the calendar settings.",
       "clientIdInvalid": "That does not look like a Google client ID. It ends in .apps.googleusercontent.com.",
       "secretRequired": "Please enter the client secret.",
-      "testPhoneInvalid": "Enter each test number with its country code, for example +919876543210."
+      "testPhoneInvalid": "Enter each test number with its country code, for example +919876543210.",
+      "demoPast": "Choose a demo time in the future.",
+      "demoBusy": "The calendar is already busy at that time. Choose another time.",
+      "notConnected": "Connect Google Calendar in Settings > Calendar first.",
+      "demoFailed": "The demo could not be saved to the calendar."
     }
   }
 }

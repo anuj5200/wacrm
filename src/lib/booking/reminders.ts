@@ -7,7 +7,7 @@ import { getEventStart } from './google-calendar'
 import { callEnd, formatIstDate, formatIstTime } from './hours'
 import { isStopLine } from './messages'
 
-export const REMINDER_TEMPLATE = 'demo_reminder'
+export const REMINDER_TEMPLATE = 'call_reminder'
 
 const LEAD_MS = 60 * 60_000
 /** Booked closer to the call than this: the confirmation was only just sent. */

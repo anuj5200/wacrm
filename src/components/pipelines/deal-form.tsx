@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { CURRENCIES } from "@/lib/currency";
+import { istInputValue } from "@/lib/booking/hours";
 import { contactSearchFilter } from "@/lib/contacts/search-filter";
 import {
   CONTACT_PICKER_LIMIT,
@@ -49,6 +50,26 @@ interface DealFormProps {
   onSaved: () => void;
 }
 
+const savedDemoAt = (deal?: Deal | null) =>
+  deal?.demo_starts_at ? istInputValue(new Date(deal.demo_starts_at)) : "";
+
+/** Put the demo on the calendar, or take it off when `at` is empty.
+ *  Returns the error to show, if any. */
+async function saveDemo(dealId: string, at: string): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/deals/${dealId}/demo`, {
+      method: at ? "PUT" : "DELETE",
+      ...(at
+        ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) }
+        : {}),
+    });
+    if (res.ok) return null;
+    return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function DealForm({
   open,
   onOpenChange,
@@ -61,6 +82,7 @@ export function DealForm({
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
+  const takesDemos = stages.some((s) => s.role === "demo_booked");
 
   const [title, setTitle] = useState("");
   const [value, setValue] = useState("");
@@ -70,6 +92,7 @@ export function DealForm({
   const [assignedTo, setAssignedTo] = useState("");
   const [expectedCloseDate, setExpectedCloseDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [demoAt, setDemoAt] = useState("");
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactSearch, setContactSearch] = useState("");
@@ -104,6 +127,7 @@ export function DealForm({
       setAssignedTo(deal.assigned_to ?? "");
       setExpectedCloseDate(deal.expected_close_date ?? "");
       setNotes(deal.notes ?? "");
+      setDemoAt(savedDemoAt(deal));
     } else {
       setTitle("");
       setValue("");
@@ -113,6 +137,7 @@ export function DealForm({
       setAssignedTo("");
       setExpectedCloseDate("");
       setNotes("");
+      setDemoAt("");
     }
   }, [open, deal, defaultStageId, stages, defaultCurrency]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -188,6 +213,7 @@ export function DealForm({
       return;
     }
     setSaving(true);
+    let dealId = deal?.id;
 
     const payload = {
       title: title.trim(),
@@ -226,12 +252,27 @@ export function DealForm({
         setSaving(false);
         return;
       }
-      const { error } = await supabase
+      const { data: created, error } = await supabase
         .from("deals")
-        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" });
+        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" })
+        .select("id")
+        .single();
+      dealId = created?.id;
       if (error) {
         toast.error(t("toastFailedCreate"));
         setSaving(false);
+        return;
+      }
+    }
+
+    if (takesDemos && dealId && demoAt !== savedDemoAt(deal)) {
+      const failure = await saveDemo(dealId, demoAt);
+      if (failure !== null) {
+        toast.error(failure || t("toastFailedDemo"));
+        setSaving(false);
+        onSaved();
+        // A new lead is saved by now: staying open would add it twice.
+        if (!deal) onOpenChange(false);
         return;
       }
     }
@@ -264,6 +305,15 @@ export function DealForm({
   async function handleDelete() {
     if (!deal) return;
     setDeleting(true);
+    // First, while the lead still exists. A demo already held stays.
+    if (deal.demo_starts_at && new Date(deal.demo_starts_at) > new Date()) {
+      const failure = await saveDemo(deal.id, "");
+      if (failure !== null) {
+        setDeleting(false);
+        toast.error(failure || t("toastFailedDemo"));
+        return;
+      }
+    }
     const { error } = await supabase.from("deals").delete().eq("id", deal.id);
     setDeleting(false);
     if (error) {
@@ -391,6 +441,22 @@ export function DealForm({
                 ))}
               </select>
             </div>
+
+            {takesDemos && (
+              <div className="grid gap-2">
+                <Label htmlFor="deal-demo" className="text-muted-foreground">
+                  {t("demoTime")}
+                </Label>
+                <Input
+                  id="deal-demo"
+                  type="datetime-local"
+                  value={demoAt}
+                  onChange={(e) => setDemoAt(e.target.value)}
+                  className="border-border bg-muted text-foreground"
+                />
+                <p className="text-xs text-muted-foreground">{t("demoTimeHint")}</p>
+              </div>
+            )}
 
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("assignedTo")}</Label>

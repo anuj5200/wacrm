@@ -385,6 +385,8 @@ export interface PipelineStage {
   position: number;
   color: string;
   created_at: string;
+  /** What the CRM uses the stage for, whatever its name (migration 077). */
+  role?: 'human_needed' | 'new_lead' | 'demo_booked' | null;
 }
 
 export type DealStatus = 'open' | 'won' | 'lost';
@@ -406,6 +408,8 @@ export interface Deal {
   currency?: string;
   notes?: string;
   expected_close_date?: string;
+  /** The 45-minute demo, also on Google Calendar. */
+  demo_starts_at?: string | null;
   status?: DealStatus;
   created_at: string;
   updated_at?: string;

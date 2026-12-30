@@ -30,10 +30,18 @@ Please install this update soon.
 > `supabase/migrations/076_demo_call_reminders.sql`, then follow "Turn on
 > reminders" in `docs/calendar-booking.md`.
 
+> **Migration required for automatic pipeline leads:** apply
+> `supabase/migrations/077_ai_pipeline_leads.sql`, then follow
+> `docs/pipeline-leads.md`.
+
 ### What you may notice
 
 - **Calls can be booked on Google Calendar.** Connect a calendar under
   Settings > Calendar. See `docs/calendar-booking.md`.
+- **Leads in the pipeline.** The AI adds a customer to the pipeline when a call
+  is booked or a person is needed, with the reason on the card.
+- **Demo times.** Setting a demo time on a lead adds the 45-minute demo to Google
+  Calendar.
 - **Call reminders.** Customers can get a WhatsApp reminder 1 hour before a
   booked call.
 - **Better replies to photos and videos.** The AI says it cannot open them and

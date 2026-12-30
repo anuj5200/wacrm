@@ -63,20 +63,37 @@ export function eventIdFor(bookingId: string): string {
   return bookingId.replace(/-/g, '').toLowerCase()
 }
 
+const eventBody = (event: { summary: string; description: string } & Interval) => ({
+  summary: event.summary,
+  description: event.description,
+  start: { dateTime: event.start.toISOString(), timeZone: 'Asia/Kolkata' },
+  end: { dateTime: event.end.toISOString(), timeZone: 'Asia/Kolkata' },
+})
+
 export async function createEvent(
   config: BookingConfig,
   event: { id: string; summary: string; description: string } & Interval,
 ): Promise<void> {
   const res = await call(config, 'POST', eventsPath(config), {
     id: event.id,
-    summary: event.summary,
-    description: event.description,
-    start: { dateTime: event.start.toISOString(), timeZone: 'Asia/Kolkata' },
-    end: { dateTime: event.end.toISOString(), timeZone: 'Asia/Kolkata' },
+    ...eventBody(event),
   })
   if (!res.ok && res.status !== 409) {
     throw new Error(`Google event create failed (${res.status})`)
   }
+}
+
+/** Create the event, or replace it if it exists, even after being deleted. */
+export async function putEvent(
+  config: BookingConfig,
+  event: { id: string; summary: string; description: string } & Interval,
+): Promise<void> {
+  const body = { ...eventBody(event), status: 'confirmed' }
+  let res = await call(config, 'POST', eventsPath(config), { id: event.id, ...body })
+  if (res.status === 409) {
+    res = await call(config, 'PUT', `${eventsPath(config)}/${event.id}`, body)
+  }
+  if (!res.ok) throw new Error(`Google event save failed (${res.status})`)
 }
 
 export async function deleteEvent(config: BookingConfig, id: string): Promise<void> {

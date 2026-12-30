@@ -3,6 +3,7 @@
 import type { Deal, PipelineStage } from "@/types";
 import { Calendar, Check, X } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
+import { formatIstDate, formatIstTime } from "@/lib/booking/hours";
 import { useLocale, useTranslations } from "next-intl";
 
 interface DealCardProps {
@@ -80,6 +81,19 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         </span>
         <span className="truncate text-xs text-muted-foreground">{contactLabel}</span>
       </div>
+
+      {deal.demo_starts_at && (
+        <p className="mt-2 flex items-center gap-1 text-xs font-medium text-foreground">
+          <Calendar className="h-3 w-3" />
+          {t("demo", {
+            time: `${formatIstDate(new Date(deal.demo_starts_at))}, ${formatIstTime(new Date(deal.demo_starts_at))}`,
+          })}
+        </p>
+      )}
+
+      {deal.notes && (
+        <p className="mt-2 line-clamp-3 text-xs text-muted-foreground break-words">{deal.notes}</p>
+      )}
 
       <div className="mt-2 flex items-center justify-between">
         <span className="text-sm font-bold text-primary">

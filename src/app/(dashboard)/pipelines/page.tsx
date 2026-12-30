@@ -104,10 +104,19 @@ export default function PipelinesPage() {
     async (pipelineId: string) => {
       const { data } = await supabase
         .from("deals")
-        .select("*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)")
+        .select(
+          "*, contact:contacts(*, contact_tags(tags(name))), assignee:profiles!deals_assigned_to_fkey(*)",
+        )
         .eq("pipeline_id", pipelineId)
         .order("created_at", { ascending: false });
-      return (data ?? []) as Deal[];
+      // Tagging a contact "Junk" takes their lead off the board; removing
+      // the tag brings it back.
+      type Row = Deal & {
+        contact?: { contact_tags?: { tags: { name: string } | null }[] } | null;
+      };
+      return ((data ?? []) as Row[]).filter(
+        (d) => !d.contact?.contact_tags?.some((ct) => ct.tags?.name.toLowerCase() === "junk"),
+      ) as Deal[];
     },
     [supabase],
   );
@@ -230,9 +239,18 @@ export default function PipelinesPage() {
       if (error) {
         toast.error(t("toastFailedMoveDeal"));
         refreshDeals();
+        return;
+      }
+      // A booked demo needs its time: open the lead to ask for it.
+      const deal = deals.find((d) => d.id === dealId);
+      if (deal && !deal.demo_starts_at && stages.find((s) => s.id === newStageId)?.role === "demo_booked") {
+        toast.info(t("toastSetDemoTime"));
+        setEditingDeal({ ...deal, stage_id: newStageId });
+        setDefaultStageId(newStageId);
+        setDealFormOpen(true);
       }
     },
-    [supabase, refreshDeals, t],
+    [supabase, refreshDeals, t, deals, stages],
   );
 
   const handleAddDeal = useCallback(
