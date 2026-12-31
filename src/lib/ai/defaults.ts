@@ -106,8 +106,11 @@ export function buildSystemPrompt(args: {
   details?: string | null
   /** See `usableName`. */
   customerName?: string | null
+  language?: string
+  /** The question that offers the next free call times, ready to send. */
+  offer?: string | null
 }): string {
-  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media, details, customerName } = args
+  const { userPrompt, mode, knowledge, now = new Date(), unanswered = [], earlier, media, details, customerName, language, offer } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -142,8 +145,21 @@ export function buildSystemPrompt(args: {
       customerName
         ? `The name saved for this customer is "${customerName}". If it is a person's name, address them by the first name with "ji" in your first reply and now and then after that, and use it for the call without asking for it. If it looks like a business or a nickname, do not use it.`
         : 'No name is saved for this customer, so greet them without one.',
+      ...(language
+        ? [
+            `Language: write this reply in ${language}, whatever language the examples and your earlier replies are in. ` +
+              'It is chosen from what the customer has written. Use another language only if they ask for it.',
+          ]
+        : []),
       'Setting the 15-minute call. Calls start Mon-Fri from 11:00 to 19:45 and Sat from 11:00 to 17:45, India time; Sunday is closed. ' +
         "You need the customer's name, their salon or spa name, one exact date and one exact time. Ask for whatever is missing. " +
+        'A call can be today: any time at least 15 minutes from now, within these hours. Never push a customer to another day when today is still possible. ' +
+        (offer
+          ? `When you offer the call, use the earliest free times: end your reply with exactly this question: "${offer}" If they ask for another day or time, go with theirs. `
+          : '') +
+        'Whenever you mention a day for a call, write its weekday and date too, such as "Fri, 1 Jan", never only "kal", "aaj" or "tomorrow". ' +
+        'Between midnight and 5 AM, "kal" or "tomorrow" from a customer may mean the day that has just begun: if they gave no date, ask which date they mean. ' +
+        'If you offered two times and they only say "ok" or "yes", ask which one. ' +
         'If they only say a part of the day ("evening") or a day without a time, ask for the exact time. ' +
         'When the newest message gives the last of these four, or agrees to a time you offered, reply with exactly this line and nothing else:\n' +
         '[[CALL|YYYY-MM-DD|HH:MM|customer name|salon name]]\n' +

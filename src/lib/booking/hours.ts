@@ -10,7 +10,10 @@ const DAY_MS = 24 * 60 * MINUTE_MS
 export const CALL_MINUTES = 15
 export const DEMO_MINUTES = 45
 export const MAX_DAYS_AHEAD = 30
-const MIN_NOTICE_MS = 15 * MINUTE_MS
+/** How soon a call may start after we offer it. */
+const OFFER_NOTICE_MS = 15 * MINUTE_MS
+/** Less when accepting one, so a time offered minutes ago still counts. */
+const MIN_NOTICE_MS = 5 * MINUTE_MS
 
 /** Opening minutes of the day, indexed by weekday (0 = Sunday). */
 const HOURS: ({ open: number; close: number } | null)[] = [
@@ -135,25 +138,52 @@ export function overlaps(a: Interval, b: Interval): boolean {
 /** How far past the requested time alternatives are searched. */
 export const ALTERNATIVE_SEARCH_MS = 4 * DAY_MS
 
-/** Up to `count` free half-hour starts, from `from` onwards. */
+/** Up to `count` free starts on the half hour (or `stepMinutes`), from `from` onwards. */
 export function freeStarts(
   from: Date,
   now: Date,
   busy: Interval[] = [],
   count = 2,
+  stepMinutes = 30,
 ): Date[] {
-  const step = 30 * MINUTE_MS
+  const step = stepMinutes * MINUTE_MS
   const out: Date[] = []
   let at = Math.ceil(from.getTime() / step) * step
   const limit = from.getTime() + ALTERNATIVE_SEARCH_MS
   for (; at < limit && out.length < count; at += step) {
     const start = new Date(at)
-    if (slotProblem(start, now)) continue
+    if (at < now.getTime() + OFFER_NOTICE_MS || slotProblem(start, now)) continue
     const slot = { start, end: callEnd(start) }
     if (!busy.some((b) => overlaps(slot, b))) out.push(start)
   }
   return out
 }
+
+/** The two times to offer: the earliest free one, today if calls are still
+ *  being taken, and one a few hours after it. */
+export function offerStarts(now: Date, busy: Interval[] = []): Date[] {
+  const [first] = freeStarts(now, now, busy, 1, 15)
+  if (!first) return []
+  return [first, ...freeStarts(new Date(first.getTime() + 3 * 60 * MINUTE_MS), now, busy, 1)]
+}
+
+/** Reads back `Fri, 1 Jan at 12:00 PM`; null when it is not a time still to come. */
+export function parseUpcoming(shown: string, now: Date): Date | null {
+  const [date, time] = shown.split(' at ')
+  const t = /^(\d{1,2}):(\d{2}) ([AP])M$/.exec(time ?? '')
+  if (!t) return null
+  const minutes = ((Number(t[1]) % 12) + (t[3] === 'P' ? 12 : 0)) * 60 + Number(t[2])
+  for (let i = 0; i <= MAX_DAYS_AHEAD; i++) {
+    const at = new Date(startOfIstDay(now) + i * DAY_MS + minutes * MINUTE_MS)
+    if (formatIstDate(at) === date) return at > now ? at : null
+  }
+  return null
+}
+
+export const addDays = (at: Date, days: number) => new Date(at.getTime() + days * DAY_MS)
+
+/** Between midnight and 5 AM people often still call the coming day "tomorrow". */
+export const isAfterMidnight = (now: Date) => minuteOfDay(now) < 5 * 60
 
 /** Clock and day list for the prompt, so the model never has to work out
  *  which date "Friday" or "kal" is. */

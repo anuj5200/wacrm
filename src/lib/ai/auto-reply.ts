@@ -16,9 +16,20 @@ import { recordLead, type Lead } from './leads'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import type { AiConfig, ChatMessage } from './types'
-import { formatIstDate, formatIstTime, freeStarts, parseIst, slotProblem } from '@/lib/booking/hours'
+import {
+  addDays,
+  formatIstDate,
+  formatIstTime,
+  freeStarts,
+  isAfterMidnight,
+  istDateKey,
+  offerStarts,
+  parseIst,
+  parseUpcoming,
+  slotProblem,
+} from '@/lib/booking/hours'
 import { loadBookingConfig } from '@/lib/booking/config'
-import { bookCall } from '@/lib/booking/service'
+import { bookCall, timesToOffer } from '@/lib/booking/service'
 import {
   askNamesLine,
   askToTypeLine,
@@ -28,14 +39,21 @@ import {
   cleanTone,
   detectLang,
   followUpLine,
+  isAck,
   isAskNamesLine,
   isCannotOpenLine,
   isFollowUpLine,
   isSameLine,
   isStopLine,
+  isTalkThenLine,
+  nameDates,
+  offerLine,
+  restsOnKal,
   spaceLines,
   stopLine,
+  talkThenLine,
   unavailableLine,
+  whichDayLine,
   type Lang,
   type UnreadKind,
 } from '@/lib/booking/messages'
@@ -144,7 +162,9 @@ export async function dispatchInboundToAiReply(
 
     if (conv.ai_autoreply_disabled) {
       // The note is only there when the AI itself handed the chat over.
-      if (conv.ai_handoff_summary) await acknowledgeAfterHandover(thread)
+      if (conv.ai_handoff_summary) {
+        await acknowledgeAfterHandover(thread, inboundKind === 'text', conv.ai_handoff_summary)
+      }
       return
     }
     if (conv.assigned_agent_id) return // a human owns this thread
@@ -175,9 +195,14 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    const [details, customerName] = await Promise.all([
+    const [details, customerName, offer] = await Promise.all([
       loadContactDetails(db, accountId, contactId),
       loadCustomerName(db, contactId),
+      // Never worth losing the reply over.
+      loadOffer(thread).catch((err) => {
+        console.error('[ai auto-reply] could not work out call times:', err)
+        return null
+      }),
     ])
     const draft = await draftReply(
       thread,
@@ -186,6 +211,7 @@ export async function dispatchInboundToAiReply(
       media,
       details && detailsPrompt(details),
       customerName,
+      offer,
     )
     const action = draft && parseChatAction(draft.text)
 
@@ -216,7 +242,10 @@ export async function dispatchInboundToAiReply(
 
     // Anything else that looks like a marker is never for the customer, nor
     // is one that was cut short.
-    const text = cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*(\]\]?|$)/g, ''))
+    const text = nameDates(
+      cleanTone((draft?.text ?? '').replace(/\[\[[^\]]*(\]\]?|$)/g, '')),
+      new Date(),
+    )
     // A person can open the photo or video in the inbox.
     if (!text || draft?.alert || media) await alertTeam(thread)
     if (!text || draft?.alert) {
@@ -292,6 +321,23 @@ async function loadCustomerName(db: Thread['db'], contactId: string): Promise<st
   return usableName(data?.name as string | null | undefined)
 }
 
+/** The question that offers the earliest free call times. */
+async function loadOffer(thread: Thread): Promise<string | null> {
+  const { db, accountId, contactId, lang } = thread
+  const now = new Date()
+  const booking = await loadBookingConfig(db, accountId, await loadPhone(db, contactId))
+  const starts = await timesToOffer(booking, now)
+  return starts.length > 0 ? offerLine(starts, lang, now) : null
+}
+
+async function loadPhone(db: Thread['db'], contactId: string): Promise<string | null> {
+  const { data } = await db.from('contacts').select('phone').eq('id', contactId).maybeSingle()
+  return (data?.phone as string | null | undefined) || null
+}
+
+const languageName = (lang: Lang) =>
+  lang === 'hi' ? 'Hinglish (Hindi in English letters)' : 'English'
+
 /** Retry only while a second full attempt still fits in the webhook's 60 s. */
 const RETRY_WITHIN_MS = 15_000
 
@@ -303,6 +349,7 @@ async function draftReply(
   media: { kind: 'photo' | 'video'; opening: string } | null,
   details: string | null,
   customerName: string | null,
+  offer: string | null,
 ): Promise<{ text: string; alert: boolean } | null> {
   const { db, config, messages, accountId, conversationId } = thread
 
@@ -337,10 +384,9 @@ async function draftReply(
         earlier,
         details,
         customerName,
-        media: media && {
-          ...media,
-          language: thread.lang === 'hi' ? 'Hinglish (Hindi in English letters)' : 'English',
-        },
+        language: languageName(thread.lang),
+        offer,
+        media: media && { ...media, language: languageName(thread.lang) },
       })
       const { text, alert, usage } = await generateReply({
         config,
@@ -386,12 +432,17 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
     return
   }
 
-  const { data: contact } = await db
-    .from('contacts')
-    .select('phone')
-    .eq('id', contactId)
-    .maybeSingle()
-  const phone = (contact?.phone as string | null | undefined) || null
+  if (start && !problem && isAfterMidnight(now) && restsOnKal(messages, start)) {
+    const isToday = istDateKey(start) === istDateKey(now)
+    const isTomorrow = istDateKey(start) === istDateKey(addDays(now, 1))
+    const other = addDays(start, isToday ? 1 : -1)
+    if ((isToday || isTomorrow) && !slotProblem(other, now)) {
+      await reply(thread, whichDayLine(start, other, lang))
+      return
+    }
+  }
+
+  const phone = await loadPhone(db, contactId)
   const booking = await loadBookingConfig(db, accountId, phone)
   const customerName = action.name || 'not given'
   const salonName = action.salon || 'not given'
@@ -437,8 +488,12 @@ async function runAction(thread: Thread, action: ChatAction): Promise<void> {
   }
 
   if (!start || problem) {
-    const from = start && problem === 'closed' ? start : now
-    const alternatives = problem === 'too_far' ? [] : freeStarts(from, now)
+    const alternatives =
+      problem === 'too_far'
+        ? []
+        : start && problem === 'closed'
+          ? freeStarts(start, now)
+          : offerStarts(now)
     await reply(thread, unavailableLine(problem ?? 'closed', alternatives, lang))
     return
   }
@@ -563,13 +618,30 @@ const addLead = (thread: Thread, lead: Lead) =>
     lead,
   )
 
+/** The start of the note left when a call was agreed. */
+const CALL_NOTE = /^Call (?:booked on the calendar|set) for (.+? at \d{1,2}:\d{2} [AP]M)/
+
 /**
  * The customer wrote after the AI handed the chat over. Alert the team
  * and, until a person has replied, tell the customer once that they will.
+ * A plain "Ok" after a call was set needs nobody: it gets one closing line.
  */
-async function acknowledgeAfterHandover(thread: Thread): Promise<void> {
-  await alertTeam(thread)
+async function acknowledgeAfterHandover(
+  thread: Thread,
+  isText: boolean,
+  note: string,
+): Promise<void> {
   const last = await lastOutbound(thread)
+  const shown = CALL_NOTE.exec(note)?.[1]
+  const now = new Date()
+  const call = shown ? parseUpcoming(shown, now) : null
+  if (call && isText && isAck(latestUserMessage(thread.messages))) {
+    const text = last?.content_text ?? ''
+    if (last?.sender_type === 'agent' || isTalkThenLine(text) || isFollowUpLine(text)) return
+    await say(thread, talkThenLine(call, thread.lang))
+    return
+  }
+  await alertTeam(thread)
   if (last?.sender_type === 'agent') return
   const text = last?.content_text ?? ''
   if (isFollowUpLine(text) || isStopLine(text)) return
