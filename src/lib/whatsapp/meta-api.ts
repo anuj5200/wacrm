@@ -327,6 +327,68 @@ export async function subscribeWabaToApp(
   }
 }
 
+/**
+ * The dataset that collects this WABA's ad events. Meta returns the linked
+ * one, or creates it when there is none.
+ */
+export async function getOrCreateWabaDataset(args: {
+  wabaId: string
+  accessToken: string
+}): Promise<string> {
+  const response = await fetch(`${META_API_BASE}/${args.wabaId}/dataset`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${args.accessToken}` },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) await throwMetaError(response, `Meta API error: ${response.status}`)
+  const data = (await response.json()) as { id?: string }
+  if (!data.id) throw new Error('Meta did not return a dataset id')
+  return data.id
+}
+
+/**
+ * Report one event for a customer who came from a click-to-WhatsApp ad. Only
+ * the ad click is sent, never who the customer is. Resolves to the number of
+ * events Meta says it took. Meta does not remove duplicates of these events.
+ */
+export async function sendAdLeadEvent(args: {
+  datasetId: string
+  accessToken: string
+  wabaId: string
+  eventName: string
+  eventId: string
+  eventTime: Date
+  ctwaClid: string
+}): Promise<number> {
+  const response = await fetch(`${META_API_BASE}/${args.datasetId}/events`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${args.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      data: [
+        {
+          event_name: args.eventName,
+          event_time: Math.floor(args.eventTime.getTime() / 1000),
+          event_id: args.eventId,
+          action_source: 'business_messaging',
+          messaging_channel: 'whatsapp',
+          user_data: {
+            whatsapp_business_account_id: args.wabaId,
+            ctwa_clid: args.ctwaClid,
+          },
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) await throwMetaError(response, `Meta API error: ${response.status}`)
+  const data = (await response.json()) as { events_received?: number }
+  if (typeof data.events_received !== 'number') throw new Error('unexpected answer from Meta')
+  return data.events_received
+}
+
 export interface ListWabaPhoneNumbersArgs {
   wabaId: string
   accessToken: string

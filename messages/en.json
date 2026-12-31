@@ -847,7 +847,8 @@
       "noContact": "No contact",
       "won": "Won",
       "lost": "Lost",
-      "demo": "Demo: {time}"
+      "demo": "Demo: {time}",
+      "reportedToMeta": "Reported to Meta"
     },
     "form": {
       "editDeal": "Edit Deal",
@@ -893,7 +894,17 @@
       "toastDeleted": "Deal deleted",
       "demoTime": "Demo time (45 minutes)",
       "demoTimeHint": "India time. Saving adds the demo to Google Calendar and moves the lead to the demo stage.",
-      "toastFailedDemo": "The demo could not be saved to the calendar."
+      "toastFailedDemo": "The demo could not be saved to the calendar.",
+      "metaReport": {
+        "waiting": "Meta: will be told this lead is qualified.",
+        "sending": "Meta: being told now.",
+        "sent": "Meta: told that this lead is qualified.",
+        "failed": "Meta: could not be told. Move the lead out of the stage and back to try again.",
+        "unconfirmed": "Meta: sent, but Meta did not confirm it. It will not be sent again.",
+        "no_ad_click": "Meta: not told, because this lead did not come from a WhatsApp ad.",
+        "test_number": "Meta: not told, because this is a test number.",
+        "junk": "Meta: not told, because this customer is junk."
+      }
     },
     "settings": {
       "managePipeline": "Manage Pipeline",

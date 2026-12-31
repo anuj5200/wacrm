@@ -1,7 +1,7 @@
-import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { sendDueReminders } from '@/lib/booking/reminders'
+import { refuseCron } from '@/lib/cron-secret'
 
 export const maxDuration = 60
 
@@ -11,15 +11,8 @@ export const maxDuration = 60
  */
 export async function GET(request: Request) {
   const db = supabaseAdmin()
-  const { data, error } = await db.from('booking_cron_secret').select('secret').maybeSingle()
-  if (error || !data?.secret) {
-    return NextResponse.json({ error: 'cron not configured' }, { status: 503 })
-  }
-  const supplied = Buffer.from(request.headers.get('x-cron-secret') ?? '')
-  const expected = Buffer.from(data.secret as string)
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const refusal = await refuseCron(db, request)
+  if (refusal) return refusal
 
   try {
     return NextResponse.json(await sendDueReminders(db))
