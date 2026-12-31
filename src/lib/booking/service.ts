@@ -5,6 +5,7 @@ import {
   ALTERNATIVE_SEARCH_MS,
   callEnd,
   freeStarts,
+  offerStarts,
   overlaps,
   slotProblem,
   type Interval,
@@ -125,9 +126,12 @@ export async function bookCall(
 
   const problem = slotProblem(start, now)
   if (problem) {
-    const from = problem === 'closed' ? start : now
     const alternatives =
-      problem === 'too_far' ? [] : freeStarts(from, now, await readBusy(from))
+      problem === 'too_far'
+        ? []
+        : problem === 'past'
+          ? offerStarts(now, await readBusy(now))
+          : freeStarts(start, now, await readBusy(start))
     return { kind: 'unavailable', problem, alternatives }
   }
 
@@ -203,6 +207,28 @@ export async function bookCall(
     }
   }
   return { kind: 'booked' }
+}
+
+/** Call times to offer a customer. Best-effort: a time is checked again when
+ *  it is booked, so a calendar that is slow or down must not hold up a reply. */
+export async function timesToOffer(config: BookingConfig | null, now: Date): Promise<Date[]> {
+  let busy: Interval[] = []
+  if (config) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      busy = await Promise.race([
+        getBusy(config, now, new Date(now.getTime() + 2 * ALTERNATIVE_SEARCH_MS)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timed out')), 4000)
+        }),
+      ])
+    } catch (err) {
+      console.error('[booking] could not read free times:', err)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return offerStarts(now, busy)
 }
 
 /** Retry calendar removals that failed earlier. Never blocks a booking. */

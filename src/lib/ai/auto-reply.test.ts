@@ -21,7 +21,10 @@ vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('@/lib/booking/config', () => ({ loadBookingConfig: h.loadBookingConfig }))
-vi.mock('@/lib/booking/service', () => ({ bookCall: h.bookCall }))
+vi.mock('@/lib/booking/service', async () => {
+  const { offerStarts } = await import('@/lib/booking/hours')
+  return { bookCall: h.bookCall, timesToOffer: async (_: unknown, now: Date) => offerStarts(now) }
+})
 vi.mock('./usage', () => ({ logAiUsage: vi.fn() }))
 vi.mock('@/lib/flows/meta-send', () => ({
   engineSendText: h.engineSendText,
@@ -599,5 +602,64 @@ describe('AI auto-reply: typing indicator (#527)', () => {
     arrange()
     await receive('hi')
     expect(sent()).toEqual(['Hello!'])
+  })
+})
+
+describe('AI auto-reply: call days and closing the chat', () => {
+  // Thu 31 Dec 2026, 12:20 AM in India.
+  const MIDNIGHT = new Date('2026-12-30T18:50:00Z')
+  const prompt = () => h.generateReply.mock.calls.at(-1)![0].systemPrompt as string
+  beforeEach(() => {
+    h.loadBookingConfig.mockResolvedValue({})
+    h.bookCall.mockResolvedValue({ kind: 'booked' })
+  })
+
+  it('offers the same day after midnight, in the customer language', async () => {
+    vi.setSystemTime(MIDNIGHT)
+    await receive('More info')
+    expect(prompt()).toContain('"Would Thu, 31 Dec at 11:00 AM or 2:00 PM suit you?"')
+    expect(prompt()).toContain('write this reply in English')
+    await receive('Demo chahiye')
+    expect(prompt()).toContain('"Thu, 31 Dec ko 11:00 AM ya 2:00 PM theek rahega?"')
+  })
+
+  it('still answers when the call times cannot be worked out', async () => {
+    h.loadBookingConfig.mockRejectedValue(new Error('down'))
+    await receive('Hello')
+    expect(sent()).toEqual(['Hello!'])
+  })
+
+  it('asks once which day a "kal" after midnight means, then books', async () => {
+    vi.setSystemTime(MIDNIGHT)
+    says('[[CALL|2027-01-01|12:00|Vinita|Glow]]')
+    await receive('Kal 12 baje call karo')
+    expect(sent()).toEqual([
+      'Bas din confirm kar dijiye: call Thu, 31 Dec ko 12:00 PM chahiye ya Fri, 1 Jan ko?',
+    ])
+    expect(h.bookCall).not.toHaveBeenCalled()
+    says('[[CALL|2026-12-31|12:00|Vinita|Glow]]')
+    await receive('Kal')
+    expect(sent()[1]).toContain('Thu, 31 Dec ko 12:00 PM ke liye book ho gayi hai')
+  })
+
+  it('takes "kal" as the next day during the day', async () => {
+    says('[[CALL|2027-01-01|12:00|Vinita|Glow]]')
+    await receive('Kal 12 baje call karo')
+    expect(sent()[0]).toContain('Fri, 1 Jan')
+    expect(sent()[0]).toContain('book ho gayi hai')
+  })
+
+  it('answers "Ok" after a booking with the call, once and without an alert', async () => {
+    vi.setSystemTime(MIDNIGHT)
+    says('[[CALL|2027-01-01|12:00|Vinita|Glow]]')
+    await receive('Friday 12 baje call karo')
+    await receive('Ok')
+    await receive('Thank you')
+    expect(sent().slice(1)).toEqual(['Thank you, Fri, 1 Jan ko 12:00 PM par baat karte hain.'])
+    expect(alerts()).toHaveLength(0)
+    await receive('Price kya hai?')
+    expect(sent()).toHaveLength(3)
+    expect(sent()[2]).toContain('ke baad yahin reply karenge')
+    expect(alerts()).toHaveLength(1)
   })
 })
